@@ -7,6 +7,32 @@ struct ProviderSlot: Decodable, Identifiable, Hashable {
     var displayName: String?
     var enabled: Bool
     var configured: Bool
+
+    var label: String { displayName?.nonEmpty ?? id.capitalized }
+}
+
+/// Whether a cloud service names new records on this board. groove-identity
+/// decides it (`cloud_status`, its `RecognitionConfig.CloudStatus`); the app
+/// only reads it.
+enum CloudStatus: String, Decodable {
+    /// At least one provider is on and has its credentials.
+    case on
+    /// Offline Mode is off, but no provider is both on and set up: the board
+    /// recognises only what it already knows, as in Offline Mode.
+    case noProvider = "no_provider"
+    /// The owner turned Offline Mode on.
+    case offline
+
+    /// Only the local index names a record, so a miss asks the owner
+    /// (Needs Association, Catalog Session).
+    var localOnly: Bool { self != .on }
+
+    /// The owner chose how records get named: a provider, or Offline Mode.
+    /// Home's setup card stops asking, and Home's banner stays away.
+    var recognitionChosen: Bool { self != .noProvider }
+
+    /// Home's banner and the Providers screen's status line while no provider runs.
+    static let offMessage = "Cloud recognition is off. Oceano recognises only records it already knows; for a new one it will ask you which record is playing."
 }
 
 /// Credentials form state for a built-in provider (ACRCloud/AudD); secrets
@@ -30,14 +56,25 @@ struct RecognitionProvidersState: Decodable {
     /// association flow ("Needs Association" in Library) instead of retrying
     /// through these providers.
     var offline: Bool
+    var cloudStatus: CloudStatus
     var chainMode: String
     var minConfidence: Double
     var chain: [ProviderSlot]
     var builtins: [String: BuiltinProviderView]
     var customProviders: [CustomProviderConfig]
 
-    /// Offline Mode, or a provider that is on and has its credentials: Home's setup card stops asking.
-    var recognitionChosen: Bool { offline || chain.contains { $0.enabled && $0.configured } }
+    /// The Providers screen's first line. Nil in Offline Mode, whose own switch says it.
+    var statusLine: String? {
+        switch cloudStatus {
+        case .on:
+            let names = chain.filter { $0.enabled && $0.configured }.map(\.label)
+            return "Cloud recognition is on: \(names.joined(separator: ", "))"
+        case .noProvider:
+            return CloudStatus.offMessage
+        case .offline:
+            return nil
+        }
+    }
 }
 
 struct ProviderEnabledRequest: Encodable {

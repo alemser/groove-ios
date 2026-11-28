@@ -146,6 +146,33 @@ struct PendingReleaseTrack: Decodable, Identifiable, Hashable {
     var artworkUrl: String?
 
     var id: Int64 { trackId }
+
+    /// The row groove-catalog commits for a capture nothing named: groove-identity's
+    /// `transition.UnknownTrackTitle` behind the tentative `[?]` prefix, scoped per
+    /// capture ("[?] Unknown track (epoch 12 +30s)"). The pending list carries no
+    /// source, so the title is the only sign of it.
+    var isUnknownRecord: Bool {
+        title.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix(UnknownRecord.catalogTitlePrefix)
+    }
+}
+
+/// What the phone app says about a play no recognition named, in Library's
+/// Needs Review and on Home's Now Playing, and where tapping it leads.
+enum UnknownRecord {
+    static let title = "Unknown record"
+    static let subtitle = "Tap to tell Oceano what's playing"
+    /// The manual identify sheet's title, wherever it opens.
+    static let identifyTitle = "Which record is this?"
+    /// Lowercased start of the catalog row's title (`PendingReleaseTrack.isUnknownRecord`).
+    static let catalogTitlePrefix = "[?] unknown track"
+    /// groove-identity's `domain.SourceUnknown`: Now Playing's source when nothing named the capture.
+    static let playbackSource = "unknown"
+
+    /// Why nothing named it. Nil while the board's cloud status is not known (that fetch failed).
+    static func reason(_ status: CloudStatus?) -> String? {
+        guard let status else { return nil }
+        return status.localOnly ? "Cloud recognition is off" : "No service recognised it"
+    }
 }
 
 struct PendingReleaseTracksResponse: Decodable {
@@ -669,6 +696,9 @@ struct Playback: Decodable {
     /// the UI showed "Unknown title" indistinguishable from a real recognition
     /// failure, reading as broken rather than still working.
     var isRecognizing: Bool { active && title?.nonEmpty == nil }
+
+    /// The record plays but nothing named it: Home offers to say which it is.
+    var isUnknownRecord: Bool { active && source == UnknownRecord.playbackSource }
 }
 
 // MARK: - Enricher providers (settings)
@@ -691,7 +721,7 @@ struct EnricherSlot: Decodable, Identifiable, Hashable {
 
 /// What Home still asks for after connecting. An enricher is required: without one, nothing Oceano
 /// identifies gets its album, artwork or tracklist. A recognition provider is optional, and turning
-/// Offline Mode on is as much a choice as setting one up.
+/// Offline Mode on is as much a choice as setting one up (`CloudStatus.recognitionChosen`).
 struct SetupChecklist: Equatable {
     var enrichersReady: Bool
     var recognitionChosen: Bool

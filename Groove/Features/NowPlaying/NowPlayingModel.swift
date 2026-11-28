@@ -67,6 +67,13 @@ final class NowPlayingModel {
         )
     }
 
+    /// The capture to identify by hand when the record playing is one nothing
+    /// named; nil while a stream plays (it ranks above the record) or the record is known.
+    var unknownRecordEpoch: UInt64? {
+        guard streaming == nil, let pb = status?.playback, pb.isUnknownRecord else { return nil }
+        return pb.epoch
+    }
+
     func start(_ settings: AppSettings) {
         guard poller == nil else { return }
         let service = CatalogService(settings: settings)

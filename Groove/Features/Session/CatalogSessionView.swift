@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Live dashboard for offline-mode listening sittings — the iOS counterpart
-/// to the web studio's "Catalog session" page. Own-owned polling model (started/
-/// stopped with this screen), presented from `HomeView` only while offline
-/// mode is on, mirroring the web nav's offline-only visibility.
+/// Live dashboard for listening sittings while the board recognises locally —
+/// the iOS counterpart to the web studio's "Catalog session" page. Own-owned
+/// polling model (started/stopped with this screen), presented from `HomeView`
+/// only while `CloudStatus.localOnly` (Offline Mode, or no provider on).
 struct CatalogSessionView: View {
     @Environment(AppSettings.self) private var settings
     @State private var model = CatalogSessionModel()

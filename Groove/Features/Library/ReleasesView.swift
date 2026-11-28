@@ -76,6 +76,20 @@ final class ReleasesModel {
         }
     }
 
+    /// The capture behind a pending track, to identify it by hand: its latest play's.
+    /// Nil when it can't be read, which the message center says.
+    func identifyTarget(trackId: Int64) async -> IdentifyTarget? {
+        guard let settings, let messages else { return nil }
+        guard let profile = await messages.attempt({
+            try await CatalogService(settings: settings).trackProfile(id: trackId)
+        }) else { return nil }
+        guard let play = profile.plays?.first else {
+            messages.error("This track has no play left to identify.")
+            return nil
+        }
+        return IdentifyTarget(epoch: play.listenerEpoch)
+    }
+
     /// Deletes several pending tracks in one go — the bulk counterpart to the
     /// one-at-a-time delete on `TrackDetailView`/`EnrichJobDetailView`, for
     /// clearing out a batch of junk recognitions at once.
@@ -106,6 +120,7 @@ struct ReleasesView: View {
     @State private var selectMode = false
     @State private var selectedTrackIds: Set<Int64> = []
     @State private var showBulkDeleteConfirm = false
+    @State private var identifyTarget: IdentifyTarget?
 
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: 16)]
 
@@ -151,6 +166,14 @@ struct ReleasesView: View {
             }
             .sheet(isPresented: $showAllReleases, onDismiss: { Task { await model.load(query: search) } }) {
                 NavigationStack { AllReleasesView() }
+            }
+            .sheet(item: $identifyTarget) { target in
+                ManualIdentifySheet(epoch: target.epoch) {
+                    Task {
+                        await model.load(query: search)
+                        await attention.refresh()
+                    }
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -312,7 +335,7 @@ struct ReleasesView: View {
     @ViewBuilder
     private func pendingCard(for track: PendingReleaseTrack) -> some View {
         let isSelected = selectedTrackIds.contains(track.trackId)
-        let card = PendingTrackCardView(track: track)
+        let card = PendingTrackCardView(track: track, cloudStatus: attention.cloudStatus)
             .draggable(PendingTrackDropWire.encode(trackId: track.trackId)) {
                 Label(track.title.nonEmpty ?? "Track", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
             }
@@ -332,6 +355,15 @@ struct ReleasesView: View {
         if selectMode {
             Button {
                 if isSelected { selectedTrackIds.remove(track.trackId) } else { selectedTrackIds.insert(track.trackId) }
+            } label: {
+                card
+            }
+            .buttonStyle(.plain)
+        } else if track.isUnknownRecord {
+            // Nothing named it: straight to saying which record it is, instead
+            // of through the track screen's plays.
+            Button {
+                Task { identifyTarget = await model.identifyTarget(trackId: track.trackId) }
             } label: {
                 card
             }
@@ -495,6 +527,7 @@ struct ReleaseCardView: View {
 
 struct PendingTrackCardView: View {
     let track: PendingReleaseTrack
+    var cloudStatus: CloudStatus?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -511,19 +544,29 @@ struct PendingTrackCardView: View {
                         .background(.ultraThinMaterial, in: Circle())
                         .padding(6)
                 }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track.title.nonEmpty ?? "Untitled")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Brand.text)
-                    .lineLimit(1)
-                Text(track.artist.nonEmpty ?? "Unknown artist")
-                    .font(.caption)
-                    .foregroundStyle(Brand.muted)
-                    .lineLimit(1)
+            if track.isUnknownRecord {
+                UnknownRecordText(cloudStatus: cloudStatus)
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title.nonEmpty ?? "Untitled")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Brand.text)
+                        .lineLimit(1)
+                    Text(track.artist.nonEmpty ?? "Unknown artist")
+                        .font(.caption)
+                        .foregroundStyle(Brand.muted)
+                        .lineLimit(1)
+                }
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(track.title), \(track.artist), needs review")
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        guard track.isUnknownRecord else { return "\(track.title), \(track.artist), needs review" }
+        return [UnknownRecord.title, UnknownRecord.reason(cloudStatus), UnknownRecord.subtitle]
+            .compactMap { $0 }.joined(separator: ", ")
     }
 
     private var statusIcon: some View {

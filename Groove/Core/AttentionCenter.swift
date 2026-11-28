@@ -13,16 +13,16 @@ final class AttentionCenter {
     /// surfaced as the Rig tab badge. Not a general count (there's only one hardware
     /// signal worth surfacing today); kept as an Int so the badge modifier stays simple.
     private(set) var rigAttentionCount = 0
-    /// Mirrors `RecognitionProvidersState.offline` app-wide so screens that
-    /// only make sense in offline mode (Catalog Session) can gate their
-    /// entry point the same way the web nav hides/shows "Catalog session" vs
-    /// "Release matching" — reuses this poller instead of adding a second one.
-    private(set) var offline = false
+    /// Mirrors `RecognitionProvidersState.cloudStatus` app-wide, nil until it
+    /// loads: screens that only make sense while the board recognises locally
+    /// (Catalog Session) gate their entry the way the web nav hides/shows
+    /// "Catalog session" vs "Release matching", Home's setup card and banner
+    /// read it, and Library's unknown-record card says why nothing named it.
+    /// Reuses this poller instead of adding a second one.
+    private(set) var cloudStatus: CloudStatus?
     /// Mirrors `RecognitionProvidersState.suspended` — backs the quick-access
-    /// "pause recognition" toggle on Home, same reasoning as `offline`.
+    /// "pause recognition" toggle on Home, same reasoning as `cloudStatus`.
     private(set) var suspended = false
-    /// Mirrors `RecognitionProvidersState.recognitionChosen` for Home's setup card; nil until it loads.
-    private(set) var recognitionChosen: Bool?
 
     private var poller: Poller?
     private var settings: AppSettings?
@@ -48,7 +48,7 @@ final class AttentionCenter {
 
     func refresh() async {
         guard let settings, settings.isConfigured else {
-            count = 0; rigAttentionCount = 0; offline = false; suspended = false; recognitionChosen = nil
+            count = 0; rigAttentionCount = 0; cloudStatus = nil; suspended = false
             return
         }
         let service = CatalogService(settings: settings)
@@ -67,9 +67,8 @@ final class AttentionCenter {
             // Leave the last known count on a transient failure.
         }
         if let recognition = try? await service.recognitionProviders() {
-            offline = recognition.offline
+            cloudStatus = recognition.cloudStatus
             suspended = recognition.suspended
-            recognitionChosen = recognition.recognitionChosen
         }
         await refreshRigAttention(service)
     }

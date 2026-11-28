@@ -70,6 +70,17 @@ struct RecognitionProvidersScreen: View {
 
     private var content: some View {
         List {
+            if let line = model.state?.statusLine {
+                Section {
+                    Label {
+                        Text(line).font(.subheadline).foregroundStyle(Brand.text)
+                    } icon: {
+                        Image(systemName: model.state?.cloudStatus == .on ? "icloud" : "icloud.slash")
+                            .foregroundStyle(model.state?.cloudStatus == .on ? Brand.ok : Brand.warn)
+                    }
+                }
+            }
+
             Section {
                 Toggle(
                     "Offline Mode",
@@ -203,7 +214,7 @@ struct RecognitionProvidersScreen: View {
                 } label: {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(slot.displayName?.nonEmpty ?? slot.id.capitalized)
+                            Text(slot.label)
                                 .foregroundStyle(Brand.text)
                             Text(subtitle(slot))
                                 .font(.caption)
@@ -217,10 +228,10 @@ struct RecognitionProvidersScreen: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Edit \(slot.displayName ?? slot.id) credentials")
+                .accessibilityLabel("Edit \(slot.label) credentials")
             } else {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(slot.displayName?.nonEmpty ?? slot.id.capitalized)
+                    Text(slot.label)
                         .foregroundStyle(Brand.text)
                     Text(subtitle(slot))
                         .font(.caption)
@@ -252,13 +263,15 @@ struct RecognitionProvidersScreen: View {
         Self.builtinProviderIDs.contains(id)
     }
 
+    /// A provider with its credentials says plainly whether it runs, next to
+    /// its switch: one that is set up but off is what leaves cloud recognition off.
     private func subtitle(_ slot: ProviderSlot) -> String {
-        guard hasCredentialsForm(slot.id) else { return "Local — no credentials needed" }
-        return slot.configured ? "Configured" : "Needs credentials"
+        if slot.configured { return slot.enabled ? "On" : "Off" }
+        return hasCredentialsForm(slot.id) ? "Needs credentials" : "Local — no credentials needed"
     }
 
     private func subtitleColor(_ slot: ProviderSlot) -> Color {
-        guard hasCredentialsForm(slot.id) else { return Brand.muted }
-        return slot.configured ? Brand.ok : Brand.warn
+        if slot.configured { return slot.enabled ? Brand.ok : Brand.warn }
+        return hasCredentialsForm(slot.id) ? Brand.warn : Brand.muted
     }
 }

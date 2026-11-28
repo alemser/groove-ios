@@ -16,6 +16,7 @@ struct HomeView: View {
     @State private var showRemoteSheet = false
     @State private var stylusState: StylusState?
     @State private var togglingRecognition = false
+    @State private var identifyTarget: IdentifyTarget?
 
     private var remoteAvailable: Bool { ampModel.remoteAvailable(with: equipmentModel) }
 
@@ -28,8 +29,11 @@ struct HomeView: View {
                 if let checklist = setupChecklist {
                     setupSection(checklist)
                 }
+                if attention.cloudStatus == .noProvider {
+                    cloudOffSection
+                }
                 nowPlayingSection
-                if attention.offline {
+                if attention.cloudStatus?.localOnly == true {
                     sessionSection
                 }
                 if remoteAvailable {
@@ -71,6 +75,9 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showRemoteSheet) {
             RemoteQuickAccessSheet(model: ampModel, equipmentModel: equipmentModel)
+        }
+        .sheet(item: $identifyTarget) { target in
+            ManualIdentifySheet(epoch: target.epoch) { Task { await attention.refresh() } }
         }
     }
 
@@ -119,7 +126,7 @@ struct HomeView: View {
 
     /// What's left to set up after connecting; nil once it's done or the optional rest is put off.
     private var setupChecklist: SetupChecklist? {
-        guard let checklist = SetupChecklist.of(status: nowPlaying.status, recognitionChosen: attention.recognitionChosen),
+        guard let checklist = SetupChecklist.of(status: nowPlaying.status, recognitionChosen: attention.cloudStatus?.recognitionChosen),
               checklist.isShown(recognitionPutOff: settings.recognitionSetupPutOff) else { return nil }
         return checklist
     }
@@ -168,6 +175,34 @@ struct HomeView: View {
         )
     }
 
+    // MARK: - Cloud recognition off
+
+    /// Offline Mode is off but no provider names a new record. Not shown in
+    /// Offline Mode: the owner chose that and knows.
+    private var cloudOffSection: some View {
+        Section {
+            NavigationLink {
+                RecognitionProvidersScreen()
+            } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "icloud.slash")
+                        .foregroundStyle(Brand.warn)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(CloudStatus.offMessage)
+                            .font(.subheadline)
+                            .foregroundStyle(Brand.text)
+                        Text("Set Up")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Brand.accent)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .accessibilityHint("Opens recognition providers")
+        }
+    }
+
     // MARK: - Recognition pause
 
     /// Discreet top-of-Home quick toggle for "pause recognition, listen
@@ -193,43 +228,70 @@ struct HomeView: View {
 
     private var nowPlayingSection: some View {
         Section("Now Playing") {
-            Button {
-                navigation.openNowPlaying()
-            } label: {
-                if let s = nowPlaying.summary {
-                    HStack(spacing: 12) {
-                        Artwork(raw: s.artworkUrl, cornerRadius: 8, isRecognizing: s.isRecognizing)
-                            .frame(width: 48, height: 48)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(s.title)
-                                .font(.headline)
-                                .foregroundStyle(Brand.text)
-                                .lineLimit(1)
-                            Text(s.subtitle)
-                                .font(.subheadline)
-                                .foregroundStyle(Brand.muted)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
+            if let epoch = nowPlaying.unknownRecordEpoch {
+                unknownRecordRow(epoch)
+            } else {
+                summaryRow
+            }
+        }
+    }
+
+    /// A record nothing named: the row says why and opens the manual identify sheet.
+    private func unknownRecordRow(_ epoch: UInt64) -> some View {
+        Button {
+            identifyTarget = IdentifyTarget(epoch: epoch)
+        } label: {
+            HStack(spacing: 12) {
+                Artwork(raw: nowPlaying.status?.playback.artworkUrl, cornerRadius: 8)
+                    .frame(width: 48, height: 48)
+                UnknownRecordText(cloudStatus: attention.cloudStatus, titleFont: .headline)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Brand.muted)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the search to say which record is playing")
+    }
+
+    private var summaryRow: some View {
+        Button {
+            navigation.openNowPlaying()
+        } label: {
+            if let s = nowPlaying.summary {
+                HStack(spacing: 12) {
+                    Artwork(raw: s.artworkUrl, cornerRadius: 8, isRecognizing: s.isRecognizing)
+                        .frame(width: 48, height: 48)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.title)
+                            .font(.headline)
+                            .foregroundStyle(Brand.text)
+                            .lineLimit(1)
+                        Text(s.subtitle)
+                            .font(.subheadline)
                             .foregroundStyle(Brand.muted)
+                            .lineLimit(1)
                     }
-                } else {
-                    Label("Nothing playing", systemImage: "opticaldisc")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(Brand.muted)
                 }
+            } else {
+                Label("Nothing playing", systemImage: "opticaldisc")
+                    .foregroundStyle(Brand.muted)
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens the full Now Playing screen")
         }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the full Now Playing screen")
     }
 
     // MARK: - Catalog session
 
-    /// Only shown once offline mode is on — mirrors the web nav's
-    /// `studio-nav.js` gating (hides "Release matching", shows "Catalog
-    /// session" once `GET /identity/recognition/providers` reports offline).
+    /// Only shown while the board recognises locally (Offline Mode, or no
+    /// provider on) — mirrors the web nav's `studio-nav.js` gating (hides
+    /// "Release matching", shows "Catalog session").
     private var sessionSection: some View {
         Section {
             NavigationLink {

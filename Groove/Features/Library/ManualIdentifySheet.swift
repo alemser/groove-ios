@@ -1,26 +1,26 @@
 import SwiftUI
 import Observation
 
+/// The search behind every "find the right release" sheet: identifying a
+/// play here, changing a track's release in `ChangeReleaseSheet`. The library
+/// search runs independently of the enricher search: it needs no enrichers
+/// configured, so it must not be blocked or hidden by an enricher error (very
+/// common for offline-mode users with none configured at all).
 @MainActor
 @Observable
-final class ManualIdentifyModel {
+final class ReleaseSearchModel {
     var results: [IdentifySearchHit] = []
     var phase: Phase = .idle
-    /// Library search runs independently of the enricher search above: it needs no
-    /// enrichers configured, so it must not be blocked or hidden by an enricher error
-    /// (very common for offline-mode users with none configured at all).
     var libraryResults: [LibraryReleaseSearchHit] = []
     var busyId: String?
 
     enum Phase: Equatable { case idle, loading, loaded, error(String) }
 
     private var settings: AppSettings?
-    private var messages: MessageCenter?
     private var searchTask: Task<Void, Never>?
 
-    func configure(_ settings: AppSettings, messages: MessageCenter) {
+    func configure(_ settings: AppSettings) {
         self.settings = settings
-        self.messages = messages
     }
 
     func search(_ text: String) {
@@ -34,6 +34,13 @@ final class ManualIdentifyModel {
             async let external: () = runSearch(q)
             _ = await (library, external)
         }
+    }
+
+    /// Runs what picking `hit` does, with the hit shown busy meanwhile.
+    func pick<T>(_ hit: IdentifySearchHit, _ action: () async -> T) async -> T {
+        busyId = hit.id
+        defer { busyId = nil }
+        return await action()
     }
 
     private func runLibrarySearch(_ q: String) async {
@@ -58,32 +65,104 @@ final class ManualIdentifyModel {
             phase = .error(error.localizedForDisplay)
         }
     }
+}
 
-    func submit(epoch: UInt64, hit: IdentifySearchHit) async -> Bool {
-        guard let settings, let messages else { return false }
-        busyId = hit.id
-        defer { busyId = nil }
-        return await messages.attempt {
-            _ = try await CatalogService(settings: settings).manualIdentify(
-                epoch: epoch,
-                artist: hit.artist?.nonEmpty ?? "Unknown artist",
-                title: hit.title?.nonEmpty ?? "Untitled",
-                album: hit.album,
-                hit: hit
-            )
-        } != nil
+/// Library hits, then enricher hits, with the shared empty, error and loading
+/// states. Library results render whatever the enricher phase is: that phase
+/// only tracks the enricher search, so a library-only match (the common
+/// offline-mode case) is never hidden behind an enricher error or idle state.
+/// Sections only: the caller's List and its overlay own the idle state.
+struct ReleaseSearchResults: View {
+    let model: ReleaseSearchModel
+    let noMatchMessage: String
+    let onLibraryHit: (LibraryReleaseSearchHit) -> Void
+    let onHit: (IdentifySearchHit) -> Void
+    let onRetry: () -> Void
+
+    var body: some View {
+        if !model.libraryResults.isEmpty {
+            Section("Your Library") {
+                ForEach(model.libraryResults) { hit in
+                    Button {
+                        onLibraryHit(hit)
+                    } label: {
+                        LibraryReleaseHitRow(hit: hit)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.busyId != nil)
+                    .listRowBackground(Brand.surface)
+                }
+            }
+        }
+        Section(model.libraryResults.isEmpty ? "" : "Enrichers") {
+            enricherRows
+        }
     }
 
-    /// `done` runs once it went through, inside the attempt: a Retry that goes through runs it too.
-    func submitManual(
-        epoch: UInt64, artist: String, title: String, album: String?,
-        then done: @escaping @MainActor () -> Void
-    ) async -> Bool {
-        guard let settings, let messages else { return false }
-        return await messages.attempt {
-            _ = try await CatalogService(settings: settings).manualIdentify(epoch: epoch, artist: artist, title: title, album: album)
-            done()
-        } != nil
+    @ViewBuilder
+    private var enricherRows: some View {
+        switch model.phase {
+        case .idle:
+            EmptyView()
+        case .loading:
+            if model.libraryResults.isEmpty {
+                LoadingView()
+            }
+        case let .error(message):
+            if model.libraryResults.isEmpty {
+                ErrorStateView(message: message, retry: onRetry)
+            } else {
+                Text("Enrichers: \(message)").font(.caption).foregroundStyle(Brand.muted)
+            }
+        case .loaded:
+            if model.results.isEmpty {
+                if model.libraryResults.isEmpty {
+                    EmptyStateView(icon: "questionmark.circle", title: "No matches", message: noMatchMessage)
+                }
+            } else {
+                ForEach(model.results) { hit in
+                    Button {
+                        onHit(hit)
+                    } label: {
+                        IdentifyHitRow(hit: hit, busy: model.busyId == hit.id)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.busyId != nil)
+                    .listRowBackground(Brand.surface)
+                }
+            }
+        }
+    }
+}
+
+/// The capture a manual identify sheet names, for `.sheet(item:)`.
+struct IdentifyTarget: Identifiable {
+    let epoch: UInt64
+    var id: UInt64 { epoch }
+}
+
+/// A play nothing named, wherever it shows: what happened and what to do.
+struct UnknownRecordText: View {
+    let cloudStatus: CloudStatus?
+    var titleFont: Font = .subheadline.weight(.semibold)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(UnknownRecord.title)
+                .font(titleFont)
+                .foregroundStyle(Brand.text)
+                .lineLimit(1)
+            Text(UnknownRecord.subtitle)
+                .font(.caption)
+                .foregroundStyle(Brand.accent)
+                .lineLimit(2)
+            if let reason = UnknownRecord.reason(cloudStatus) {
+                Text(reason)
+                    .font(.caption2)
+                    .foregroundStyle(Brand.muted)
+                    .lineLimit(1)
+            }
+        }
     }
 }
 
@@ -100,7 +179,7 @@ struct ManualIdentifySheet: View {
     @Environment(AppSettings.self) private var settings
     @Environment(MessageCenter.self) private var messages
     @Environment(\.dismiss) private var dismiss
-    @State private var model = ManualIdentifyModel()
+    @State private var model = ReleaseSearchModel()
     @State private var query: String
     @State private var showManualEntry = false
     @State private var pickingRelease: LibraryReleaseSearchHit?
@@ -124,22 +203,13 @@ struct ManualIdentifySheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 List {
-                    if !model.libraryResults.isEmpty {
-                        Section("Your Library") {
-                            ForEach(model.libraryResults) { hit in
-                                Button {
-                                    pickingRelease = hit
-                                } label: {
-                                    LibraryReleaseHitRow(hit: hit)
-                                }
-                                .buttonStyle(.plain)
-                                .listRowBackground(Brand.surface)
-                            }
-                        }
-                    }
-                    Section(model.libraryResults.isEmpty ? "" : "Enrichers") {
-                        resultsRows
-                    }
+                    ReleaseSearchResults(
+                        model: model,
+                        noMatchMessage: "Try a different search, or add it manually below.",
+                        onLibraryHit: { pickingRelease = $0 },
+                        onHit: { hit in Task { await submit(hit: hit) } },
+                        onRetry: { model.search(query) }
+                    )
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
@@ -151,7 +221,7 @@ struct ManualIdentifySheet: View {
                 Divider().overlay(Brand.border)
                 manualEntryButton
             }
-            .navigationTitle("Identify Play")
+            .navigationTitle(UnknownRecord.identifyTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -169,50 +239,12 @@ struct ManualIdentifySheet: View {
             }
         }
         .task {
-            model.configure(settings, messages: messages)
+            model.configure(settings)
             if !query.isEmpty { model.search(query) }
         }
         .sheet(isPresented: $showManualEntry) {
             ManualEntryForm(seedArtist: seedArtist, seedTitle: seedTitle, seedAlbum: seedAlbum) { artist, title, album in
                 await submitManual(artist: artist, title: title, album: album)
-            }
-        }
-    }
-
-    /// Enricher-search rows only — no List wrapper, no idle/empty state (the parent
-    /// List and its overlay own those, since library results share the same screen
-    /// and must not be hidden behind an enricher-only switch).
-    @ViewBuilder
-    private var resultsRows: some View {
-        switch model.phase {
-        case .idle:
-            EmptyView()
-        case .loading:
-            if model.libraryResults.isEmpty {
-                LoadingView()
-            }
-        case let .error(message):
-            if model.libraryResults.isEmpty {
-                ErrorStateView(message: message) { model.search(query) }
-            } else {
-                Text("Enrichers: \(message)").font(.caption).foregroundStyle(Brand.muted)
-            }
-        case .loaded:
-            if model.results.isEmpty {
-                if model.libraryResults.isEmpty {
-                    EmptyStateView(icon: "questionmark.circle", title: "No matches", message: "Try a different search, or add it manually below.")
-                }
-            } else {
-                ForEach(model.results) { hit in
-                    Button {
-                        Task { await submit(hit: hit) }
-                    } label: {
-                        IdentifyHitRow(hit: hit, busy: model.busyId == hit.id)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(model.busyId != nil)
-                    .listRowBackground(Brand.surface)
-                }
             }
         }
     }
@@ -231,21 +263,35 @@ struct ManualIdentifySheet: View {
     }
 
     private func submit(hit: IdentifySearchHit) async {
-        let ok = await model.submit(epoch: epoch, hit: hit)
-        if ok {
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            onResolved()
-            dismiss()
+        let service = CatalogService(settings: settings)
+        let ok = await model.pick(hit) {
+            await messages.attempt {
+                _ = try await service.manualIdentify(
+                    epoch: epoch,
+                    artist: hit.artist?.nonEmpty ?? "Unknown artist",
+                    title: hit.title?.nonEmpty ?? "Untitled",
+                    album: hit.album,
+                    hit: hit
+                )
+            } != nil
         }
+        if ok { finish() }
     }
 
-    /// True when it went through; a failure is the message center's to tell.
+    /// True when it went through; a failure is the message center's to tell. `finish` runs
+    /// inside the attempt, so a Retry that goes through closes the sheet too.
     private func submitManual(artist: String, title: String, album: String?) async -> Bool {
-        await model.submitManual(epoch: epoch, artist: artist, title: title, album: album) {
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            onResolved()
-            dismiss()
-        }
+        let service = CatalogService(settings: settings)
+        return await messages.attempt {
+            _ = try await service.manualIdentify(epoch: epoch, artist: artist, title: title, album: album)
+            finish()
+        } != nil
+    }
+
+    private func finish() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        onResolved()
+        dismiss()
     }
 }
 
