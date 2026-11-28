@@ -23,8 +23,8 @@ enum CloudStatus: String, Decodable {
     /// The owner turned Offline Mode on.
     case offline
 
-    /// Only the local index names a record, so a miss asks the owner
-    /// (Needs Association, Catalog Session).
+    /// Only the local index names a record: the unknown-record card says
+    /// "Cloud recognition is off" rather than "No service recognised it".
     var localOnly: Bool { self != .on }
 
     /// The owner chose how records get named: a provider, or Offline Mode.

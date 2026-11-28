@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// Live dashboard for listening sittings while the board recognises locally —
-/// the iOS counterpart to the web studio's "Catalog session" page. Own-owned
-/// polling model (started/stopped with this screen), presented from `HomeView`
-/// only while `CloudStatus.localOnly` (Offline Mode, or no provider on).
+/// Live dashboard for listening sittings — the iOS counterpart to the web
+/// studio's "Catalog session" page. Own-owned polling model (started/stopped
+/// with this screen), presented from `HomeView` in every recognition mode.
 struct CatalogSessionView: View {
     @Environment(AppSettings.self) private var settings
     @State private var model = CatalogSessionModel()

@@ -19,6 +19,15 @@ final class PendingAssociationTests: XCTestCase {
         XCTAssertEqual(item.contextLabel, "Was playing Pink Floyd – The Division Bell. This sounds like another record.")
     }
 
+    /// The Needs Association subtitle of an item with no suggestion: a miss
+    /// reads the same whether the cloud was on or off; only a service failure
+    /// says so. Same wording as Android's `humanizedReason` and the Studio.
+    func testFailureReasonReadsTheSameInEitherMode() {
+        XCTAssertEqual("no_match".humanizedReason, "No match")
+        XCTAssertEqual("local_only".humanizedReason, "No match")
+        XCTAssertEqual("provider_error".humanizedReason, "Provider error")
+    }
+
     func testNoContextLabelFromAnOlderCatalog() throws {
         let item = try decode(#"{"listener_epoch": 7, "suggestion": {"reason": "expected_next_track"}}"#)
         XCTAssertNil(item.contextLabel)

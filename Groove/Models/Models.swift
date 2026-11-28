@@ -766,7 +766,8 @@ extension String {
 
     var humanizedReason: String? {
         switch self {
-        case "no_match": return "No match"
+        // A miss reads the same whether the cloud was on or off.
+        case "no_match", "local_only": return "No match"
         case "provider_error": return "Provider error"
         case "programme_end": return "Programme end"
         default: return nonEmpty?.idWords

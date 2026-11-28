@@ -33,9 +33,7 @@ struct HomeView: View {
                     cloudOffSection
                 }
                 nowPlayingSection
-                if attention.cloudStatus?.localOnly == true {
-                    sessionSection
-                }
+                sessionSection
                 if remoteAvailable {
                     remoteSection
                 }
@@ -289,9 +287,9 @@ struct HomeView: View {
 
     // MARK: - Catalog session
 
-    /// Only shown while the board recognises locally (Offline Mode, or no
-    /// provider on) — mirrors the web nav's `studio-nav.js` gating (hides
-    /// "Release matching", shows "Catalog session").
+    /// Shown whether the cloud is on or off, as the Studio's nav shows
+    /// "Catalog session": a play Oceano could not name waits for the owner in
+    /// either mode.
     private var sessionSection: some View {
         Section {
             NavigationLink {
