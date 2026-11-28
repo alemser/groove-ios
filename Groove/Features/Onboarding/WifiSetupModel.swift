@@ -92,10 +92,12 @@ final class WifiSetupModel {
         }
     }
 
+    /// Leaves the model in `.applying` before it returns, so the form can't
+    /// be sent twice.
     func submit(_ network: WifiNetwork, psk: String) {
         guard let client else { return }
+        phase = .applying(ssid: network.ssid)
         Task {
-            phase = .applying(ssid: network.ssid)
             do {
                 _ = try await client.join(ssid: network.ssid, psk: psk)
             } catch {
