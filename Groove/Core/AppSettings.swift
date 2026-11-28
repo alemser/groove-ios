@@ -12,6 +12,7 @@ final class AppSettings {
     private static let deviceNameKey = "catalog.deviceName"
     private static let recognitionSetupPutOffKey = "recognitionSetupPutOff"
     private static let acknowledgedUpdateResultKey = "updates.acknowledgedResult"
+    private static let dismissedUpdateFailureKey = "updates.dismissedFailure"
 
     var host: String {
         didSet { defaults.set(host, forKey: Self.hostKey) }
@@ -39,6 +40,11 @@ final class AppSettings {
         didSet { defaults.set(acknowledgedUpdateResult, forKey: Self.acknowledgedUpdateResultKey) }
     }
 
+    /// Per board: the failed install dismissed from Settings → Updates (`UpdateResult.key`).
+    private var dismissedUpdateFailure: [String: String] {
+        didSet { defaults.set(dismissedUpdateFailure, forKey: Self.dismissedUpdateFailureKey) }
+    }
+
     /// The board the update memory belongs to: the stored host is its Bonjour name
     /// (or the address entered by hand), which stays the same across DHCP leases.
     var updateBoardKey: String { host.trimmingCharacters(in: .whitespaces) }
@@ -46,10 +52,14 @@ final class AppSettings {
     /// What this phone remembers about the connected board's update notices.
     var updateNoticeMemory: UpdateNoticeMemory {
         get {
-            UpdateNoticeMemory(acknowledgedResult: acknowledgedUpdateResult[updateBoardKey])
+            UpdateNoticeMemory(
+                acknowledgedResult: acknowledgedUpdateResult[updateBoardKey],
+                dismissedFailure: dismissedUpdateFailure[updateBoardKey]
+            )
         }
         set {
             acknowledgedUpdateResult[updateBoardKey] = newValue.acknowledgedResult
+            dismissedUpdateFailure[updateBoardKey] = newValue.dismissedFailure
         }
     }
 
@@ -61,6 +71,7 @@ final class AppSettings {
         deviceName = defaults.string(forKey: Self.deviceNameKey) ?? ""
         recognitionSetupPutOff = defaults.bool(forKey: Self.recognitionSetupPutOffKey)
         acknowledgedUpdateResult = defaults.dictionary(forKey: Self.acknowledgedUpdateResultKey) as? [String: String] ?? [:]
+        dismissedUpdateFailure = defaults.dictionary(forKey: Self.dismissedUpdateFailureKey) as? [String: String] ?? [:]
     }
 
     /// True once a host has been entered — gates the app onto the setup screen.

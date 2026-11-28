@@ -6,6 +6,8 @@ import SwiftUI
 struct UpdatesSection: View {
     @Environment(UpdateCenter.self) private var updates
     @State private var busy = false
+    /// The release whose notes the "What's new" sheet shows, nil while it is closed.
+    @State private var notesShown: UpdateStatus.AvailableRelease?
 
     var body: some View {
         if let status = updates.status {
@@ -22,16 +24,25 @@ struct UpdatesSection: View {
             }
             .disabled(busy)
             VStack(alignment: .leading, spacing: 6) {
-                Text(status.statusLine)
+                Text(updates.statusLine ?? "")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Brand.text)
-                if let available = status.available {
-                    if available.security {
-                        SecurityFixBadge()
-                    }
-                    if let notes = available.notes.nonEmpty {
-                        Text(notes).font(.caption).foregroundStyle(Brand.muted)
-                    }
+                if status.available?.security == true {
+                    SecurityFixBadge()
+                }
+            }
+            if let available = status.available, available.notes.nonEmpty != nil {
+                Button {
+                    notesShown = available
+                } label: {
+                    Label("What's new", systemImage: "doc.text")
+                }
+            }
+            if updates.reportedFailure != nil {
+                Button {
+                    updates.dismissFailure()
+                } label: {
+                    Label("Dismiss", systemImage: "checkmark.circle")
                 }
             }
             if status.canApprove {
@@ -47,6 +58,7 @@ struct UpdatesSection: View {
         } footer: {
             Text(Self.lastCheckLine(status.lastCheck)).foregroundStyle(Brand.muted)
         }
+        .sheet(item: $notesShown) { ReleaseNotesSheet(release: $0) }
     }
 
     /// The footer under Updates. The updater's own error text is for support: it goes
