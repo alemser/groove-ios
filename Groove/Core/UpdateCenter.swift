@@ -139,6 +139,26 @@ final class UpdateCenter {
         }
     }
 
+    /// What Settings shows for the status, with what this phone remembers about the board.
+    var statusLine: String? {
+        guard let status, let settings else { return nil }
+        return status.statusLine(seen: settings.updateNoticeMemory)
+    }
+
+    /// The failed install Settings still reports, which the owner can dismiss.
+    var reportedFailure: UpdateStatus.UpdateResult? {
+        guard let status, let settings else { return nil }
+        return status.reportedFailure(seen: settings.updateNoticeMemory)
+    }
+
+    /// "Dismiss" on a failed install in Settings: this phone stops reporting it for
+    /// this board. Its one-time notice is a separate "OK", so reading the notice
+    /// never empties Settings.
+    func dismissFailure() {
+        guard let settings, let failure = reportedFailure else { return }
+        settings.updateNoticeMemory.dismissedFailure = failure.key
+    }
+
     /// Runs one write through `MessageCenter` (a failure is told there, and its
     /// Retry runs this same closure) and takes the status the board answers with.
     @discardableResult

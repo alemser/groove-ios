@@ -10,6 +10,7 @@ final class UpdateModelsTests: XCTestCase {
       "preference": "ask_first",
       "time_zone": "Europe/Berlin",
       "phase": "waiting_for_idle",
+      "waiting_for": "playback",
       "installed": {
         "release": "2026.12.1",
         "components": [{"name": "groove-catalog", "version": "a1b2c3d"}]
@@ -58,6 +59,7 @@ final class UpdateModelsTests: XCTestCase {
         let s = try decode(contractExample)
         XCTAssertEqual(s.preference, .askFirst)
         XCTAssertEqual(s.phase, .waitingForIdle)
+        XCTAssertEqual(s.waitingFor, .playback)
         XCTAssertEqual(s.installed.release, "2026.12.1")
         XCTAssertEqual(s.available?.release, "2026.12.2")
         XCTAssertEqual(s.available?.notes, "Fixes the screen staying dim after Bluetooth pauses.")
@@ -76,6 +78,7 @@ final class UpdateModelsTests: XCTestCase {
          "last_check": null, "last_result": null}
         """)
         XCTAssertEqual(s.preference, .unset)
+        XCTAssertNil(s.waitingFor, "an updater older than waiting_for")
         XCTAssertNil(s.available)
         XCTAssertNil(s.lastCheck)
         XCTAssertNil(s.lastResult)
@@ -141,24 +144,43 @@ final class UpdateModelsTests: XCTestCase {
 
     // MARK: Settings status line
 
+    private let rolledBackLine = "The update to 2026.12.2 did not work; Oceano is back on 2026.12.1"
+
     func testStatusLine() throws {
+        let updating = "Updating — Oceano will be unreachable for a few minutes"
         let cases: [(String, (inout UpdateStatus) -> Void, String)] = [
-            ("downloading", { $0.phase = .downloading }, "Updating…"),
-            ("installing", { $0.phase = .installing }, "Updating…"),
-            ("verifying", { $0.phase = .verifying }, "Updating…"),
-            ("rolling back", { $0.phase = .rollingBack }, "Updating…"),
-            ("approved, waiting for idle", { $0.phase = .waitingForIdle }, "Will install when the record ends"),
-            ("available, not approved", { $0.phase = .idle; $0.approvedRelease = "" }, "Available: 2026.12.2"),
-            ("automatic, waiting for the night", { $0.preference = .automatic; $0.approvedRelease = "" }, "Available: 2026.12.2"),
+            ("installing", { $0.phase = .installing; $0.waitingFor = .nothing }, updating),
+            ("verifying", { $0.phase = .verifying; $0.waitingFor = .nothing }, updating),
+            ("rolling back", { $0.phase = .rollingBack; $0.waitingFor = .nothing }, updating),
+            ("approved, a record plays", { _ in }, "Will install when the record ends"),
+            ("approved, downloading while a record plays", { $0.phase = .downloading }, "Will install when the record ends"),
+            // Founder, 2026-11-28: nothing played, and the card said the record had to end.
+            ("approved, nothing plays", { $0.phase = .idle; $0.waitingFor = .nothing }, "Starting the update…"),
+            ("approved, downloading, nothing plays", { $0.phase = .downloading; $0.waitingFor = .nothing }, "Starting the update…"),
+            ("available, not approved", { $0.phase = .idle; $0.waitingFor = .nothing; $0.approvedRelease = "" }, "Available: 2026.12.2"),
+            ("automatic, waiting for the night", { s in
+                s.preference = .automatic; s.waitingFor = .nothing; s.approvedRelease = ""
+            }, "Available: 2026.12.2"),
+            ("automatic, downloading", { s in
+                s.preference = .automatic; s.phase = .downloading; s.waitingFor = .nothing; s.approvedRelease = ""
+            }, "Available: 2026.12.2"),
             ("installed the running release", { s in
                 s.phase = .idle; s.approvedRelease = ""; s.available = nil
             }, "Updated to 2026.12.1"),
             ("rolled back", { s in
                 s.phase = .idle; s.approvedRelease = ""; s.available = nil; s.lastResult = self.result(.rolledBack)
-            }, "Update to 2026.12.2 failed; the previous version is running"),
+            }, rolledBackLine),
             ("failed", { s in
                 s.phase = .idle; s.approvedRelease = ""; s.available = nil; s.lastResult = self.result(.failed)
-            }, "Update to 2026.12.2 failed; the previous version is running"),
+            }, rolledBackLine),
+            ("rolled back on a board that was not a release", { s in
+                s.phase = .idle; s.approvedRelease = ""; s.available = nil; s.lastResult = self.result(.rolledBack)
+                s.installed.release = ""
+            }, "The update to 2026.12.2 did not work; Oceano is back on the version it had"),
+            ("rolled back, a newer release on offer", { s in
+                s.phase = .idle; s.approvedRelease = ""; s.lastResult = self.result(.rolledBack)
+                s.available = UpdateStatus.AvailableRelease(release: "2026.12.3", notes: "", security: false)
+            }, "Available: 2026.12.3"),
             ("never installed", { s in
                 s.phase = .idle; s.approvedRelease = ""; s.available = nil; s.lastResult = nil
             }, "Up to date"),
@@ -167,8 +189,36 @@ final class UpdateModelsTests: XCTestCase {
             }, "Not checked yet"),
         ]
         for (name, change, line) in cases {
-            XCTAssertEqual(try status(change).statusLine, line, name)
+            XCTAssertEqual(try status(change).statusLine(seen: nothingSeen), line, name)
         }
+    }
+
+    /// An updater older than `waiting_for` reports `waiting_for_idle` for an approved
+    /// release only while something plays.
+    func testAnUpdaterWithoutWaitingForIsReadFromItsPhase() throws {
+        let playing = try status { $0.waitingFor = nil }
+        XCTAssertEqual(playing.statusLine(seen: nothingSeen), "Will install when the record ends")
+        let downloading = try status { $0.waitingFor = nil; $0.phase = .downloading }
+        XCTAssertEqual(downloading.statusLine(seen: nothingSeen), "Starting the update…")
+    }
+
+    /// ios#4: a rollback stays in Settings until the owner dismisses it there; the
+    /// notice's "OK" does not clear it.
+    func testARollbackStaysUntilDismissedInSettings() throws {
+        let s = try status { s in
+            s.phase = .idle; s.approvedRelease = ""; s.available = nil; s.lastResult = self.result(.rolledBack)
+        }
+        let key = try XCTUnwrap(s.lastResult?.key)
+        let noticeRead = UpdateNoticeMemory(acknowledgedResult: key)
+        XCTAssertEqual(s.statusLine(seen: noticeRead), rolledBackLine)
+        XCTAssertEqual(s.reportedFailure(seen: noticeRead)?.key, key)
+
+        let dismissed = UpdateNoticeMemory(acknowledgedResult: key, dismissedFailure: key)
+        XCTAssertNil(s.reportedFailure(seen: dismissed))
+        XCTAssertEqual(s.statusLine(seen: dismissed), "Up to date")
+
+        let installing = try status { s in s.phase = .installing; s.lastResult = self.result(.rolledBack) }
+        XCTAssertNil(installing.reportedFailure(seen: nothingSeen), "no Dismiss while another release installs")
     }
 
     // MARK: Actions and polling
@@ -186,7 +236,6 @@ final class UpdateModelsTests: XCTestCase {
         let downloading = try status { $0.phase = .downloading }
         XCTAssertFalse(downloading.canApprove)
         XCTAssertTrue(downloading.isWaitingToInstall, "the approval can be withdrawn while the release downloads")
-        XCTAssertEqual(downloading.statusLine, "Updating…")
 
         for phase in [UpdatePhase.installing, .verifying, .rollingBack] {
             let started = try status { $0.phase = phase }
@@ -290,8 +339,8 @@ final class UpdateModelsTests: XCTestCase {
                 s.available = nil; s.approvedRelease = ""; s.lastResult = self.result(outcome)
             }
             let notice = UpdateNotice.next(for: failed, seen: nothingSeen, questionDeferred: false)
-            XCTAssertEqual(notice, .failed(release: "2026.12.2"))
-            XCTAssertEqual(notice?.message, "The update to 2026.12.2 didn't work; the previous version is running.")
+            XCTAssertEqual(notice, .failed(release: "2026.12.2", backOn: "2026.12.1"))
+            XCTAssertEqual(notice?.message, rolledBackLine, "the notice and Settings say the same")
         }
     }
 

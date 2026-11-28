@@ -25,11 +25,11 @@ struct UpdateNoticeSheet: View {
                         if security {
                             SecurityFixBadge()
                         }
-                        notesText(notes)
+                        ReleaseNotesText(notes: notes)
                     }
                 case .installed, .failed:
                     Section {
-                        notesText(notice.message)
+                        ReleaseNotesText(notes: notice.message)
                     }
                 }
             }
@@ -43,12 +43,6 @@ struct UpdateNoticeSheet: View {
         .interactiveDismissDisabled(sending)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-    }
-
-    private func notesText(_ text: String) -> some View {
-        Text(text.nonEmpty ?? "No release notes.")
-            .font(.subheadline)
-            .foregroundStyle(text.nonEmpty == nil ? Brand.muted : Brand.text)
     }
 
     @ViewBuilder
