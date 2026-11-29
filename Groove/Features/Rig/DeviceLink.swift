@@ -111,7 +111,7 @@ struct DeviceLinkSections: View {
                     Text("Found on Your Network")
                 } footer: {
                     if model.found.isEmpty {
-                        Text("Nothing new found. Devices already added are in Amplifier › Equipment.")
+                        Text("Nothing new found. Devices already added are in Remote Control › Equipment.")
                             .foregroundStyle(Brand.muted)
                     }
                 }
