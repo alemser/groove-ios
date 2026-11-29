@@ -45,6 +45,8 @@ enum UpdatePhase: String, UnknownTolerantDecodable {
     case installing
     case verifying
     case rollingBack = "rolling_back"
+    /// A backup is being restored (groove-system docs/backup.md): no install starts meanwhile.
+    case restoring
     case unknown
 
     /// The install has touched the board: an approval can no longer be withdrawn.
@@ -53,13 +55,13 @@ enum UpdatePhase: String, UnknownTolerantDecodable {
     var installStarted: Bool {
         switch self {
         case .installing, .verifying, .rollingBack: true
-        case .idle, .checking, .downloading, .waitingForIdle, .unknown: false
+        case .idle, .checking, .downloading, .waitingForIdle, .restoring, .unknown: false
         }
     }
 
-    /// The release is being fetched, switched in or rolled back: nothing can be
-    /// approved, and the app keeps reading the status.
-    var isInstalling: Bool { self == .downloading || installStarted }
+    /// The release is being fetched, switched in or rolled back, or a backup is being
+    /// restored: nothing can be approved, and the app keeps reading the status.
+    var isInstalling: Bool { self == .downloading || self == .restoring || installStarted }
 }
 
 /// What holds back a release that would install now (`waiting_for`).
@@ -174,6 +176,7 @@ extension UpdateStatus {
     /// "What the apps show"). It depends on the board's state, and on this phone only
     /// for a failure the owner dismissed here.
     func statusLine(seen: UpdateNoticeMemory) -> String {
+        if phase == .restoring { return restoringLine }
         if phase.installStarted { return "Updating — Oceano will be unreachable for a few minutes" }
         if isWaitingToInstall {
             return heldByPlayback ? "Will install when the record ends" : "Starting the update…"
@@ -263,12 +266,9 @@ enum UpdateNotice: Equatable, Identifiable {
         case let .available(_, notes, _), let .installed(_, notes): notes
         case let .failed(release, backOn): didNotWork(release, backOn: backOn)
         case let .restore(result):
-            if result.outcome == .restored {
-                result.createdAt.map { "Oceano has the data and settings of the backup from \(Format.absolute($0))." }
-                    ?? "Oceano has the data and settings of the backup."
-            } else {
-                "The restore didn't work; Oceano is back as it was."
-            }
+            result.outcome == .restored
+                ? "Oceano has the data and settings of the backup again."
+                : "The restore didn't work; Oceano is back as it was."
         }
     }
 

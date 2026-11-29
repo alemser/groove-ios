@@ -7,12 +7,6 @@ import Foundation
 struct BackupStatus: Decodable, Equatable {
     /// When the last whole backup was downloaded from this board; nil before the first.
     var lastBackupAt: String?
-
-    /// What the Backup section says under "Back Up Now".
-    var lastBackupLine: String {
-        guard let lastBackupAt else { return "Never backed up" }
-        return "Last backup: \(Format.absolute(lastBackupAt))"
-    }
 }
 
 /// Why a backup or a restore didn't happen, when the board's own answer isn't the reason.
@@ -42,12 +36,14 @@ enum RestoreOutcome: String, UnknownTolerantDecodable {
 struct RestoreResult: Decodable, Equatable {
     var at: String
     var outcome: RestoreOutcome
-    /// When the restored backup was made.
-    var createdAt: String?
 
     /// Tells this restore apart from any other, so the phone tells it once.
     var key: String { at }
 }
+
+/// What the app says while the board restores a backup: Settings' Updates line and its
+/// Backup section say the same. Android too.
+let restoringLine = "Restoring — Oceano will be unreachable for a minute"
 
 /// The restore this phone sent is over once the board reports a restore other than
 /// the one it reported before (`before`, the last restore's key then, nil for none).

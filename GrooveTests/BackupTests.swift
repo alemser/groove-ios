@@ -60,9 +60,9 @@ final class BackupTests: XCTestCase {
 
     func testTheLastBackupLine() throws {
         let never = try APIClient.decoder.decode(BackupStatus.self, from: Data(#"{"last_backup_at":null}"#.utf8))
-        XCTAssertEqual(never.lastBackupLine, "Never backed up")
+        XCTAssertEqual(BackupSection.lastBackupLine(never.lastBackupAt), "Never backed up")
         let done = try APIClient.decoder.decode(BackupStatus.self, from: Data(#"{"last_backup_at":"2026-11-29T20:30:00Z"}"#.utf8))
-        XCTAssertEqual(done.lastBackupLine, "Last backup: \(Format.absolute("2026-11-29T20:30:00Z"))")
+        XCTAssertEqual(BackupSection.lastBackupLine(done.lastBackupAt), "Last backup: \(Format.absolute("2026-11-29T20:30:00Z"))")
     }
 
     // MARK: Restoring
@@ -105,9 +105,9 @@ final class BackupTests: XCTestCase {
 
     // MARK: How the restore ended
 
-    private func status(lastRestore: String?) throws -> UpdateStatus {
+    private func status(lastRestore: String?, phase: String = "idle") throws -> UpdateStatus {
         let json = """
-        {"preference":"ask_first","phase":"idle","waiting_for":"","installed":{"release":"2026.11.5"},
+        {"preference":"ask_first","phase":"\(phase)","waiting_for":"","installed":{"release":"2026.11.5"},
          "available":null,"approved_release":"","ask_user":false,"last_check":null,"last_result":null,
          "time_zone":"","last_restore":\(lastRestore ?? "null")}
         """
@@ -120,7 +120,7 @@ final class BackupTests: XCTestCase {
         let s = try status(lastRestore: restored)
         let notice = UpdateNotice.next(for: s, seen: UpdateNoticeMemory(), questionDeferred: false)
         XCTAssertEqual(notice?.title, "Backup restored")
-        XCTAssertEqual(notice?.message, "Oceano has the data and settings of the backup from \(Format.absolute("2026-11-29T20:30:00Z")).")
+        XCTAssertEqual(notice?.message, "Oceano has the data and settings of the backup again.")
         XCTAssertNil(UpdateNotice.next(
             for: s, seen: UpdateNoticeMemory(acknowledgedRestore: s.lastRestore?.key), questionDeferred: false
         ))
@@ -143,6 +143,16 @@ final class BackupTests: XCTestCase {
     /// An updater older than the field reports no restore.
     func testAnUpdaterWithoutTheFieldReportsNoRestore() throws {
         XCTAssertNil(try status(lastRestore: nil).lastRestore)
+    }
+
+    /// Any phone sees a restore running on the board (groove-updater's `restoring` phase),
+    /// and keeps reading the status until it ends.
+    func testARestoringBoardSaysSoInUpdates() throws {
+        let s = try status(lastRestore: nil, phase: "restoring")
+        XCTAssertEqual(s.phase, .restoring)
+        XCTAssertEqual(s.statusLine(seen: UpdateNoticeMemory()), "Restoring — Oceano will be unreachable for a minute")
+        XCTAssertTrue(s.isChanging)
+        XCTAssertFalse(s.canApprove, "nothing installs while a backup is restored")
     }
 
     func testTheRestoreIsOverOnceTheBoardReportsAnotherOne() throws {

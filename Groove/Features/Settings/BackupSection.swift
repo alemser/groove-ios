@@ -44,6 +44,12 @@ struct BackupSection: View {
         }
     }
 
+    /// The line under "Back Up Now". Android says the same.
+    static func lastBackupLine(_ at: String?) -> String {
+        guard let at else { return "Never backed up" }
+        return "Last backup: \(Format.absolute(at))"
+    }
+
     private func content(_ status: BackupStatus) -> some View {
         Section {
             Button {
@@ -52,7 +58,7 @@ struct BackupSection: View {
                 Label(model.isBackingUp ? "Preparing Backup…" : "Back Up Now", systemImage: "externaldrive.badge.plus")
             }
             .disabled(model.isBusy || updates.isRestoring)
-            Text(status.lastBackupLine)
+            Text(Self.lastBackupLine(status.lastBackupAt))
                 .font(.subheadline)
                 .foregroundStyle(Brand.muted)
             Button {
@@ -62,7 +68,7 @@ struct BackupSection: View {
             }
             .disabled(model.isBusy || updates.isRestoring)
             if updates.isRestoring {
-                Text("Restoring — Oceano will be unreachable for a minute")
+                Text(restoringLine)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Brand.text)
             }
