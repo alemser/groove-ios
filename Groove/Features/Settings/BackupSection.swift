@@ -5,42 +5,37 @@ import UniformTypeIdentifiers
 /// The owner's backup of the board (groove-system docs/backup.md): one tap downloads
 /// the data and settings to the phone, where the person saves it; another sends one
 /// back. Nothing stays on the board. Absent on a board that can't make one.
+///
+/// The screen that shows it owns `model` and loads it: this view exists only once the
+/// board answered, so it can't start the loading itself.
 struct BackupSection: View {
     @Environment(AppSettings.self) private var settings
-    @Environment(MessageCenter.self) private var messages
     @Environment(UpdateCenter.self) private var updates
-    @State private var model = BackupModel()
+    @Bindable var model: BackupModel
     @State private var choosingFile = false
-    @State private var fileToRestore: URL?
 
     var body: some View {
-        Group {
-            if let status = model.status {
-                content(status)
-            }
-        }
-        .task {
-            model.configure(settings, messages: messages)
-            await model.load()
-        }
-        .sheet(item: $model.exported, onDismiss: { model.discardExport() }) { file in
-            ShareSheet(file: file)
-        }
-        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.gzip, .data]) { result in
-            if case let .success(url) = result { fileToRestore = url }
-        }
-        .confirmationDialog(
-            "Restore this backup?",
-            isPresented: Binding(get: { fileToRestore != nil }, set: { if !$0 { fileToRestore = nil } }),
-            titleVisibility: .visible,
-            presenting: fileToRestore
-        ) { file in
-            Button("Restore", role: .destructive) {
-                Task { await model.restore(file, updates: updates) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Oceano restarts, and its current data and settings are replaced by the backup's. It can't be reached for about a minute.")
+        if let status = model.status {
+            content(status)
+                .sheet(item: $model.exported, onDismiss: { model.discardExport() }) { file in
+                    ShareSheet(file: file)
+                }
+                .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.gzip, .data]) { result in
+                    if case let .success(url) = result { Task { await model.choose(url) } }
+                }
+                .confirmationDialog(
+                    "Restore this backup?",
+                    isPresented: Binding(get: { model.pending != nil }, set: { if !$0 { model.pending = nil } }),
+                    titleVisibility: .visible,
+                    presenting: model.pending
+                ) { pending in
+                    Button("Restore", role: .destructive) {
+                        Task { await model.restore(pending.file, updates: updates) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { pending in
+                    Text(Self.restoreQuestion(pending.info, connectedName: settings.deviceName))
+                }
         }
     }
 
@@ -48,6 +43,16 @@ struct BackupSection: View {
     static func lastBackupLine(_ at: String?) -> String {
         guard let at else { return "Never backed up" }
         return "Last backup: \(Format.absolute(at))"
+    }
+
+    /// What the confirmation says about the backup picked: whose and when, a warning when
+    /// it is another board's, then what restoring does. Android says the same.
+    static func restoreQuestion(_ info: BackupInfo, connectedName: String) -> String {
+        let made = "The backup of \(info.hostname), made \(Format.absolute(info.createdAt))."
+        let other = info.isFromAnotherBoard(connectedName: connectedName)
+            ? " It comes from another Oceano: this one's library and settings become that one's."
+            : ""
+        return made + other + " Oceano restarts, and its current data and settings are replaced by the backup's. It can't be reached for about a minute."
     }
 
     private func content(_ status: BackupStatus) -> some View {
@@ -81,6 +86,13 @@ struct BackupSection: View {
     }
 }
 
+/// A backup file picked to restore, and what it says of itself.
+struct PendingRestore: Identifiable {
+    let file: URL
+    let info: BackupInfo
+    var id: URL { file }
+}
+
 @MainActor
 @Observable
 final class BackupModel {
@@ -90,6 +102,8 @@ final class BackupModel {
     var isUploading = false
     /// The downloaded backup, while the share sheet offers it.
     var exported: SharedFile?
+    /// The backup picked to restore, while the confirmation asks.
+    var pending: PendingRestore?
 
     var isBusy: Bool { isBackingUp || isUploading }
 
@@ -124,24 +138,49 @@ final class BackupModel {
         }
     }
 
-    /// The share sheet closed: the file is the person's now, or they chose not to keep it.
+    /// The share sheet closed: the file is the person's now, or they chose not to keep
+    /// it. Tens of MB go off the main thread.
     func discardExport() {
-        try? FileManager.default.removeItem(at: Self.directory)
+        let directory = Self.directory
+        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    /// The person picked `file` to restore: what it says of itself is read first, so the
+    /// confirmation can name it, and a file that isn't a backup is refused on the phone.
+    func choose(_ file: URL) async {
+        let info = await Task.detached(priority: .userInitiated) { Self.info(of: file) }.value
+        guard let info else {
+            messages?.error(BackupError.notABackup)
+            return
+        }
+        pending = PendingRestore(file: file, info: info)
+    }
+
+    /// The `backup.json` of `file`, from its first bytes.
+    nonisolated private static func info(of file: URL) -> BackupInfo? {
+        // A file from the Files picker is readable only while its access is open.
+        let scoped = file.startAccessingSecurityScopedResource()
+        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: BackupInfo.prefixLength)).flatMap(BackupInfo.read(prefix:))
     }
 
     /// Sends `file` to the board, which restores it and restarts; `updates` then reads
-    /// the board until it says how the restore ended.
+    /// the board until it says how the restore ended. A failure offers no Retry: an
+    /// answer lost on the way would restart the board a second time unconfirmed, so
+    /// trying again goes through the confirmation.
     func restore(_ file: URL, updates: UpdateCenter) async {
         guard let settings, let messages else { return }
-        let service = CatalogService(settings: settings)
-        await messages.attempt {
-            self.isUploading = true
-            defer { self.isUploading = false }
-            // A file from the Files picker is readable only while its access is open.
-            let scoped = file.startAccessingSecurityScopedResource()
-            defer { if scoped { file.stopAccessingSecurityScopedResource() } }
-            try await service.restoreBackup(file)
-            updates.restoreStarted()
+        isUploading = true
+        defer { isUploading = false }
+        // A file from the Files picker is readable only while its access is open.
+        let scoped = file.startAccessingSecurityScopedResource()
+        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+        do {
+            updates.restoreStarted(try await CatalogService(settings: settings).restoreBackup(file))
+        } catch {
+            messages.error(error)
         }
     }
 }

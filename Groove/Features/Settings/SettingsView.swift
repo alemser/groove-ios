@@ -29,6 +29,7 @@ struct SettingsView: View {
     @State private var powerStatus: String?
     @State private var isSharingLogs = false
     @State private var sharedLog: SharedFile?
+    @State private var backup = BackupModel()
 
     var body: some View {
         NavigationStack {
@@ -127,7 +128,7 @@ struct SettingsView: View {
                         .foregroundStyle(Brand.muted)
                 }
 
-                BackupSection()
+                BackupSection(model: backup)
 
                 Section {
                     Button {
@@ -201,6 +202,14 @@ struct SettingsView: View {
             ShareSheet(file: file)
         }
         .task { await loadStreamingStatus() }
+        .task {
+            backup.configure(settings, messages: messages)
+            await backup.load()
+        }
+        // A restore replaced the board's data: its last backup is the restored one's.
+        .onChange(of: updates.isRestoring) { _, restoring in
+            if !restoring { Task { await backup.load() } }
+        }
         .onAppear { Task { await updates.refresh() } }
     }
 

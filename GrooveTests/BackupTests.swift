@@ -15,7 +15,8 @@ final class BackupTests: XCTestCase {
         try await StubProtocol.withCatalog { try await $0.downloadBackup(into: StubProtocol.scratch("backup")) }
     }
 
-    private func restore(_ file: URL) async throws {
+    @discardableResult
+    private func restore(_ file: URL) async throws -> UpdateStatus {
         try await StubProtocol.withCatalog { try await $0.restoreBackup(file) }
     }
 
@@ -49,12 +50,12 @@ final class BackupTests: XCTestCase {
 
     /// One download at a time on the board: a second one is refused in its own words.
     func testABusyBoardSaysWhy() async {
-        StubProtocol.answer = (409, [:], Data(#"{"error":"A backup is already being made."}"#.utf8))
+        StubProtocol.answer = (409, ["Content-Type": "application/json"], Data(#"{"error":"A backup is already being downloaded. Try again in a minute."}"#.utf8))
         do {
             _ = try await downloadBackup()
             XCTFail("a 409 read as a backup")
         } catch {
-            XCTAssertEqual(error.localizedForDisplay, "A backup is already being made.")
+            XCTAssertEqual(error.localizedForDisplay, "A backup is already being downloaded. Try again in a minute.")
         }
     }
 
@@ -68,18 +69,76 @@ final class BackupTests: XCTestCase {
     // MARK: Restoring
 
     func testTheRestoreSendsTheFileAsItIs() async throws {
-        StubProtocol.answer = (202, ["Content-Type": "application/json"], Data("{}".utf8))
-        try await restore(try fileToRestore())
+        StubProtocol.answer = (202, ["Content-Type": "application/json"], Data(statusJSON(lastRestore: nil, phase: "restoring").utf8))
+        let accepted = try await restore(try fileToRestore())
+        XCTAssertEqual(accepted.phase, .restoring, "the board's answer is its status")
         XCTAssertEqual(StubProtocol.lastPath, "/system/restore")
         XCTAssertEqual(StubProtocol.lastMethod, "POST")
         XCTAssertEqual(StubProtocol.lastContentType, "application/gzip")
         XCTAssertEqual(StubProtocol.lastBody, archive)
     }
 
-    /// The board's refusals (a record playing, a file it can't restore) read as it says them.
+    /// A backup is tens of MB: a successful answer is never read into memory, only a
+    /// refusal's body (review of 2026-11-29: the download read every backup whole).
+    func testASuccessfulAnswerIsNotReadIntoMemory() throws {
+        var read = false
+        func body() -> Data {
+            read = true
+            return Data(#"{"error":"A backup is already being downloaded. Try again in a minute."}"#.utf8)
+        }
+        let url = URL(string: "http://\(StubProtocol.host)/system/backup/download")!
+        _ = try APIClient.validated(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, body: body())
+        XCTAssertFalse(read, "a successful download was read into memory")
+        XCTAssertThrowsError(try APIClient.validated(HTTPURLResponse(url: url, statusCode: 409, httpVersion: nil, headerFields: nil)!, body: body()))
+        XCTAssertTrue(read, "a refusal's sentence is read")
+    }
+
+    /// A restore is never sent again by a Retry: a lost answer would restart the board a
+    /// second time without the person confirming. Trying again goes through the dialog.
+    @MainActor
+    func testAFailedRestoreOffersNoRetry() async throws {
+        let file = try fileToRestore()
+        StubProtocol.answer = (409, [:], Data(#"{"error":"Something is playing. Restore once it ends."}"#.utf8))
+        let messages = MessageCenter()
+        try await StubProtocol.withSettings { settings in
+            let model = BackupModel()
+            model.configure(settings, messages: messages)
+            await model.restore(file, updates: UpdateCenter())
+        }
+        XCTAssertEqual(messages.current?.text, "Something is playing. Restore once it ends.")
+        XCTAssertNil(messages.current?.retry, "a failed restore offers Retry")
+    }
+
+    /// The board answers the restore with its status: that is what the restore is over
+    /// against, even when this phone never read the status before (review of 2026-11-29:
+    /// the first read after the restart, still reporting the earlier restore, ended it).
+    @MainActor
+    func testTheRestoreIsNotOverWhileTheBoardReportsTheEarlierOne() async throws {
+        let file = try fileToRestore()
+        let earlier = #"{"at":"2026-11-01T10:00:00Z","outcome":"restored","created_at":"2026-10-30T09:00:00Z"}"#
+        StubProtocol.answer = (202, ["Content-Type": "application/json"], Data(statusJSON(lastRestore: earlier).utf8))
+        let updates = UpdateCenter()
+        try await StubProtocol.withSettings { settings in
+            let messages = MessageCenter()
+            updates.configure(settings, messages: messages)
+            let model = BackupModel()
+            model.configure(settings, messages: messages)
+            await model.restore(file, updates: updates)
+            await updates.refresh()
+        }
+        updates.stop()
+        XCTAssertTrue(updates.isRestoring, "the earlier restore read as this one's end")
+    }
+
+    /// The board's refusals read as it says them: groove-catalog's and groove-updater's
+    /// `{"error"}` sentences, written for the owner.
     func testARefusedRestoreSaysWhy() async throws {
         let file = try fileToRestore()
-        for (status, sentence) in [(409, "A record is playing: restore once it ends."), (422, "This file is not an Oceano backup.")] {
+        for (status, sentence) in [
+            (409, "Something is playing. Restore once it ends."),
+            (413, "This file is too large to be an Oceano backup."),
+            (422, "This backup comes from a newer Oceano. Update this Oceano, then restore it."),
+        ] {
             StubProtocol.answer = (status, [:], Data(#"{"error":"\#(sentence)"}"#.utf8))
             do {
                 try await restore(file)
@@ -103,15 +162,86 @@ final class BackupTests: XCTestCase {
         }
     }
 
+    // MARK: The backup picked to restore
+
+    /// The first 600 bytes of a backup made on oceano-0003 on 2026-11-29: its gzip
+    /// header, `backup.json`, and the start of `catalog.db` (its schema; nothing private).
+    /// groove-android reads the same bytes (`fixtures/backup-prefix-oceano-0003.bin`).
+    private let boardBackupPrefix = Data(base64Encoded: [
+        "H4sIAAAAAAAA/+y9C3hcVfU3vGbOTCZzb4ESCpSeppQmdpLsvc89iJC2aQkkvSTpLVCGycxJMu1c0plJm7RUnMm9VwoiIiIooiIgICIgInIVBB",
+        "QBkYuIIiAKKoiCgOj3rDOTNJdJWhRf/5/OemDvdfbZZ6291/qttfc5c3LaGghu7uqs3JSMx+DfRYQQIouiURNCJtaEKgpQSSACpZQoBAilIiHA",
+        "k3/biMZQVzIVSAD5l3VNnNz/T2iHg+dL2+KJaCBVWs1THx4GE3ogpYf8RlMpI0yuoLSCac2MVEtatSC3lBr9OuLJVCwQ1bFXPKgHYvEKQoiQPZ",
+        "nQI3ogaZzLNgQDqUAk3u5PBjv0aACVyY6d/+np/89TWziiJ6u2BhJVkXBrVXsiHt+qV+RcVZWrK0Ot/5KOMfFPFWGkZlgLssCMcDkY/wwIlSVZ",
+        "KcT//wtqWl0fTul8NgPwAswAkwlO43kAMAPYPjem6xIAsIw5Nh2GeDNUXvyQFS/0vo7H1d73vW973/S+br2Su9c8mxuCe2EP7Ml2ltxFJXXzTR",
+        "COhfTu5JZIOKX7A12puHHs12OJcLDDvynemvTTMQeeTJPTVlJVZepbkwq0RvRooNMfjqUSAX9Cbw/HY8lJDa4ljbU1zbV8c83i+lp+0mm+zGEP",
+        "h/i6Fc21y2sb+VWNdQ01jRv4M2s38DVrmlfWrVjSWNtQu6LZ57DjtclIPOUf03/FymZ+xZr6er6xdlltY+2KJbVN/Ei/ZFk4VM6vXMEvra2vba",
+        "7ll9Q0LalZWutz2BGFKX+8rS2pp/zR",
+    ].joined())!
+
+    func testABoardBackupSaysWhoseAndWhen() throws {
+        let info = try XCTUnwrap(BackupInfo.read(prefix: boardBackupPrefix))
+        XCTAssertEqual(info, BackupInfo(format: 1, createdAt: "2026-11-29T20:59:36Z", hostname: "oceano-0003", release: "", catalogSchema: 16))
+    }
+
+    /// A file that isn't a backup is refused on the phone, before anything is sent.
+    func testAFileThatIsNotABackupHasNoInfo() {
+        XCTAssertNil(BackupInfo.read(prefix: Data("not a backup".utf8)))
+        XCTAssertNil(BackupInfo.read(prefix: archive), "gzip that doesn't hold backup.json first")
+        XCTAssertNil(BackupInfo.read(prefix: Data()))
+    }
+
+    /// The connected board is known by the name it was found by: its hostname, with the
+    /// "-2" a name clash adds; a board entered by its address can't be told apart.
+    func testABackupOfAnotherBoardIsTold() throws {
+        let info = try XCTUnwrap(BackupInfo.read(prefix: boardBackupPrefix))
+        for same in ["oceano-0003", "OCEANO-0003", "oceano-0003-2", ""] {
+            XCTAssertFalse(info.isFromAnotherBoard(connectedName: same), same)
+        }
+        for other in ["oceano-8efc", "oceano-0003x", "oceano-0003-a", "oceano-00"] {
+            XCTAssertTrue(info.isFromAnotherBoard(connectedName: other), other)
+        }
+        let date = Format.absolute("2026-11-29T20:59:36Z")
+        XCTAssertEqual(
+            BackupSection.restoreQuestion(info, connectedName: "oceano-0003"),
+            "The backup of oceano-0003, made \(date). Oceano restarts, and its current data and settings are replaced by the backup's. It can't be reached for about a minute."
+        )
+        XCTAssertEqual(
+            BackupSection.restoreQuestion(info, connectedName: "oceano-8efc"),
+            "The backup of oceano-0003, made \(date). It comes from another Oceano: this one's library and settings become that one's. Oceano restarts, and its current data and settings are replaced by the backup's. It can't be reached for about a minute."
+        )
+    }
+
+    @MainActor
+    func testAFilePickedThatIsNotABackupIsRefusedOnThePhone() async throws {
+        let dir = StubProtocol.scratch("picked")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("notes.txt")
+        try Data("not a backup".utf8).write(to: file)
+        let messages = MessageCenter()
+        let model = BackupModel()
+        model.configure(AppSettings(), messages: messages)
+        await model.choose(file)
+        XCTAssertNil(model.pending)
+        XCTAssertEqual(messages.current?.text, "This file isn't an Oceano backup.")
+        let backup = dir.appendingPathComponent("oceano-backup.tar.gz")
+        try boardBackupPrefix.write(to: backup)
+        await model.choose(backup)
+        XCTAssertEqual(model.pending?.info.hostname, "oceano-0003")
+    }
+
     // MARK: How the restore ended
 
-    private func status(lastRestore: String?, phase: String = "idle") throws -> UpdateStatus {
-        let json = """
+    /// groove-updater's status as the board sends it, `last_restore` and `phase` set.
+    private func statusJSON(lastRestore: String?, phase: String = "idle") -> String {
+        """
         {"preference":"ask_first","phase":"\(phase)","waiting_for":"","installed":{"release":"2026.11.5"},
          "available":null,"approved_release":"","ask_user":false,"last_check":null,"last_result":null,
          "time_zone":"","last_restore":\(lastRestore ?? "null")}
         """
-        return try APIClient.decoder.decode(UpdateStatus.self, from: Data(json.utf8))
+    }
+
+    private func status(lastRestore: String?, phase: String = "idle") throws -> UpdateStatus {
+        try APIClient.decoder.decode(UpdateStatus.self, from: Data(statusJSON(lastRestore: lastRestore, phase: phase).utf8))
     }
 
     private let restored = #"{"at":"2026-11-29T20:40:00Z","outcome":"restored","created_at":"2026-11-29T20:30:00Z"}"#

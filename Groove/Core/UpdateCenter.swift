@@ -98,10 +98,12 @@ final class UpdateCenter {
         statusRead()
     }
 
-    /// The board took a backup to restore: it restarts now. The status is read until
-    /// it reports how the restore ended.
-    func restoreStarted() {
-        restoreBefore = status?.lastRestore?.key
+    /// The board took a backup to restore, answering with its status then
+    /// (`accepted`): it restarts now. The status is read until it reports a restore
+    /// other than the one `accepted` names, even when this phone never read it before.
+    func restoreStarted(_ accepted: UpdateStatus) {
+        status = accepted
+        restoreBefore = accepted.lastRestore?.key
         isRestoring = true
         syncPolling()
     }

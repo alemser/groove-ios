@@ -48,8 +48,9 @@ Scenarios, for checking a screen against what a board does:
                   Backup (groove-system docs/backup.md): GET /system/backup
                   answers last_backup_at (null until a download), GET
                   /system/backup/download a small archive and sets it, POST
-                  /system/restore takes any body and answers 202, with
-                  last_restore "restored" in /system/updates; 503 as above.
+                  /system/restore takes any body and answers 202 with the
+                  status; /system/updates then reads phase "restoring" for
+                  8 s, then last_restore "restored"; 503 as above.
   MOCK_LOG=1      prints each request, with the seconds since start.
 """
 
@@ -303,6 +304,23 @@ def update_status_initial():
 UPDATE_STATUS = update_status_initial()
 # When the last whole backup was downloaded (groove-catalog's last_backup_at).
 LAST_BACKUP_AT = None
+# A restore taken: (when it ends, the last_restore it then reports); None otherwise.
+RESTORE_PENDING = None
+# Chosen: long enough to see "Restoring" on a phone, short enough to wait for.
+RESTORE_SECONDS = 8
+
+def restore_tick():
+    """While a restore runs the phase reads restoring; once it ends, last_restore names it."""
+    global RESTORE_PENDING
+    if RESTORE_PENDING is None:
+        return
+    ends, result = RESTORE_PENDING
+    if time.time() < ends:
+        UPDATE_STATUS["phase"] = "restoring"
+        return
+    UPDATE_STATUS["phase"] = "idle"
+    UPDATE_STATUS["last_restore"] = result
+    RESTORE_PENDING = None
 
 def now_utc():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -317,6 +335,7 @@ def update_put_off(release, remind):
 
 def update_answer(s):
     """The status with the fields groove-updater derives on every answer."""
+    restore_tick()
     awaiting = update_awaiting(s)
     put_off = s["available"] and UPDATE_PUT_OFF.get(s["available"]["release"])
     asked = not put_off or (put_off[0] == "tomorrow" and time.time() - put_off[1] >= 24 * 3600)
@@ -452,7 +471,7 @@ class H(http.server.BaseHTTPRequestHandler):
         return self.rfile.read(int(self.headers.get("Content-Length") or 0))
     def _backup(self):
         """The backup routes (groove-system docs/backup.md); False for any other path."""
-        global LAST_BACKUP_AT
+        global LAST_BACKUP_AT, RESTORE_PENDING
         path = urlparse(self.path).path
         if self.command == "GET" and path == "/system/backup":
             self._json({"last_backup_at": LAST_BACKUP_AT}); return True
@@ -462,7 +481,7 @@ class H(http.server.BaseHTTPRequestHandler):
             buf = io.BytesIO()
             with tarfile.open(fileobj=buf, mode="w:gz") as tar:
                 meta = json.dumps({"format": 1, "created_at": now_utc(), "hostname": "oceano-mock",
-                                   "release": UPDATE_STATUS["installed"]["release"], "catalog_schema": 15}).encode()
+                                   "release": UPDATE_STATUS["installed"]["release"], "catalog_schema": 16}).encode()
                 info = tarfile.TarInfo("backup.json"); info.size = len(meta)
                 tar.addfile(info, io.BytesIO(meta))
             b = buf.getvalue()
@@ -473,7 +492,8 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.command == "POST" and path == "/system/restore":
             self._raw_body()
             if UPDATES == "off": self._json({"error": "groove-updater is not running"}, 503); return True
-            UPDATE_STATUS["last_restore"] = {"at": now_utc(), "outcome": "restored", "created_at": LAST_BACKUP_AT or now_utc()}
+            RESTORE_PENDING = (time.time() + RESTORE_SECONDS,
+                               {"at": now_utc(), "outcome": "restored", "created_at": LAST_BACKUP_AT or now_utc()})
             self._json(update_answer(UPDATE_STATUS), 202); return True
         return False
     def do_GET(self):

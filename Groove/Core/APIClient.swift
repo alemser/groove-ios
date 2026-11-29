@@ -247,9 +247,10 @@ struct APIClient {
         }
     }
 
-    /// POSTs `file` as the request body, read from disk as it is sent. Sent once, as
-    /// every write. `timeout` is how long the board may go without answering a byte.
-    func upload(_ path: String, file: URL, contentType: String, timeout: TimeInterval) async throws {
+    /// POSTs `file` as the request body, read from disk as it is sent, and returns the
+    /// answer's body. Sent once, as every write. `timeout` is how long the board may go
+    /// without answering a byte.
+    func upload(_ path: String, file: URL, contentType: String, timeout: TimeInterval) async throws -> Data {
         var req = URLRequest(url: try makeURL(path))
         req.httpMethod = "POST"
         req.timeoutInterval = timeout
@@ -263,6 +264,7 @@ struct APIClient {
             throw Self.transportError(error)
         }
         _ = try Self.validated(response, body: data)
+        return data
     }
 
     // MARK: - Core
@@ -339,12 +341,13 @@ struct APIClient {
     }
 
     /// The HTTP response, or the server's refusal: a non-2xx answer, with its body.
-    private static func validated(_ response: URLResponse, body: Data) throws -> HTTPURLResponse {
+    /// `body` is read only for a refusal: a downloaded file is never read into memory.
+    static func validated(_ response: URLResponse, body: @autoclosure () -> Data) throws -> HTTPURLResponse {
         guard let http = response as? HTTPURLResponse else {
             throw APIError.transport("Malformed server response.")
         }
         guard (200..<300).contains(http.statusCode) else {
-            let text = String(data: body, encoding: .utf8) ?? ""
+            let text = String(data: body(), encoding: .utf8) ?? ""
             throw APIError.http(status: http.statusCode, body: text.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return http

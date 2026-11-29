@@ -88,6 +88,12 @@ final class StubProtocol: URLProtocol {
     /// the test host's defaults, so the host there before is put back.
     @MainActor
     static func withCatalog<T>(_ call: (CatalogService) async throws -> T) async throws -> T {
+        try await withSettings { try await call(CatalogService(settings: $0)) }
+    }
+
+    /// App settings pointing at the stub, for a model that makes its own CatalogService.
+    @MainActor
+    static func withSettings<T>(_ call: (AppSettings) async throws -> T) async throws -> T {
         let settings = AppSettings()
         let previousHost = settings.host
         settings.host = host
@@ -96,7 +102,7 @@ final class StubProtocol: URLProtocol {
             URLProtocol.unregisterClass(StubProtocol.self)
             settings.host = previousHost
         }
-        return try await call(CatalogService(settings: settings))
+        return try await call(settings)
     }
 
     /// A directory of its own under the test's temporary directory.

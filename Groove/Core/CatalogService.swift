@@ -118,12 +118,19 @@ struct CatalogService {
 
     /// Sends a backup to the board, which restores it and restarts: the catalog stops
     /// answering for about a minute. 409 while something plays, 422 for a file it
-    /// can't restore; a board without the updater can't restore at all.
-    func restoreBackup(_ file: URL) async throws {
+    /// can't restore; a board without the updater can't restore at all. The board's
+    /// answer is its update status as the restore was taken.
+    func restoreBackup(_ file: URL) async throws -> UpdateStatus {
+        let data: Data
         do {
-            try await api.upload("/system/restore", file: file, contentType: "application/gzip", timeout: Self.backupTimeout)
+            data = try await api.upload("/system/restore", file: file, contentType: "application/gzip", timeout: Self.backupTimeout)
         } catch where error.meansNoUpdater {
             throw BackupError.unavailable
+        }
+        do {
+            return try APIClient.decoder.decode(UpdateStatus.self, from: data)
+        } catch {
+            throw APIError.decoding(String(describing: error))
         }
     }
 
