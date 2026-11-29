@@ -13,6 +13,7 @@ final class AppSettings {
     private static let recognitionSetupPutOffKey = "recognitionSetupPutOff"
     private static let acknowledgedUpdateResultKey = "updates.acknowledgedResult"
     private static let dismissedUpdateFailureKey = "updates.dismissedFailure"
+    private static let acknowledgedRestoreKey = "backup.acknowledgedRestore"
 
     var host: String {
         didSet { defaults.set(host, forKey: Self.hostKey) }
@@ -45,6 +46,11 @@ final class AppSettings {
         didSet { defaults.set(dismissedUpdateFailure, forKey: Self.dismissedUpdateFailureKey) }
     }
 
+    /// Per board: the last restore whose outcome was shown (`RestoreResult.key`).
+    private var acknowledgedRestore: [String: String] {
+        didSet { defaults.set(acknowledgedRestore, forKey: Self.acknowledgedRestoreKey) }
+    }
+
     /// The board the update memory belongs to: the stored host is its Bonjour name
     /// (or the address entered by hand), which stays the same across DHCP leases.
     var updateBoardKey: String { host.trimmingCharacters(in: .whitespaces) }
@@ -54,12 +60,14 @@ final class AppSettings {
         get {
             UpdateNoticeMemory(
                 acknowledgedResult: acknowledgedUpdateResult[updateBoardKey],
-                dismissedFailure: dismissedUpdateFailure[updateBoardKey]
+                dismissedFailure: dismissedUpdateFailure[updateBoardKey],
+                acknowledgedRestore: acknowledgedRestore[updateBoardKey]
             )
         }
         set {
             acknowledgedUpdateResult[updateBoardKey] = newValue.acknowledgedResult
             dismissedUpdateFailure[updateBoardKey] = newValue.dismissedFailure
+            acknowledgedRestore[updateBoardKey] = newValue.acknowledgedRestore
         }
     }
 
@@ -72,6 +80,7 @@ final class AppSettings {
         recognitionSetupPutOff = defaults.bool(forKey: Self.recognitionSetupPutOffKey)
         acknowledgedUpdateResult = defaults.dictionary(forKey: Self.acknowledgedUpdateResultKey) as? [String: String] ?? [:]
         dismissedUpdateFailure = defaults.dictionary(forKey: Self.dismissedUpdateFailureKey) as? [String: String] ?? [:]
+        acknowledgedRestore = defaults.dictionary(forKey: Self.acknowledgedRestoreKey) as? [String: String] ?? [:]
     }
 
     /// True once a host has been entered — gates the app onto the setup screen.

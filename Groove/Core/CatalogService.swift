@@ -80,14 +80,57 @@ struct CatalogService {
     }
 
     /// The board's support log (groove-updater, forwarded): a gzip file for the user to
-    /// send on. A board without the updater can't make one, and says so in plain words.
-    func supportLog() async throws -> DownloadedFile {
+    /// send on, in `directory`. A board without the updater can't make one, and says so
+    /// in plain words.
+    func supportLog(into directory: URL) async throws -> URL {
         do {
-            return try await api.download("/system/logs")
+            return try await api.download(
+                "/system/logs", into: directory, fallbackName: "oceano.log.gz", timeout: Self.supportLogTimeout
+            )
         } catch where error.meansNoUpdater {
             throw SupportLogError.unavailable
+        } catch is LocalFileError {
+            throw SupportLogError.onPhone
         }
     }
+
+    /// Chosen: the support log is the slowest small answer, bounded by groove-catalog's
+    /// 30 s write timeout; 10 s more for the LAN.
+    private static let supportLogTimeout: TimeInterval = 40
+
+    // MARK: Backup (groove-system docs/backup.md)
+
+    /// When the last whole backup was downloaded from this board.
+    func backupStatus() async throws -> BackupStatus {
+        try await api.get("/system/backup")
+    }
+
+    /// Downloads a backup of the board into `directory` and returns the file.
+    func downloadBackup(into directory: URL) async throws -> URL {
+        do {
+            return try await api.download(
+                "/system/backup/download", into: directory, fallbackName: "oceano-backup.tar.gz", timeout: Self.backupTimeout
+            )
+        } catch is LocalFileError {
+            throw BackupError.onPhone
+        }
+    }
+
+    /// Sends a backup to the board, which restores it and restarts: the catalog stops
+    /// answering for about a minute. 409 while something plays, 422 for a file it
+    /// can't restore; a board without the updater can't restore at all.
+    func restoreBackup(_ file: URL) async throws {
+        do {
+            try await api.upload("/system/restore", file: file, contentType: "application/gzip", timeout: Self.backupTimeout)
+        } catch where error.meansNoUpdater {
+            throw BackupError.unavailable
+        }
+    }
+
+    /// Chosen: groove-catalog snapshots both databases before the first byte of a
+    /// backup, and reads a whole restore file before it answers; 2 min without a byte
+    /// bounds either on a Pi Zero 2 W and still ends a dead connection.
+    private static let backupTimeout: TimeInterval = 120
 
     // MARK: Tracks
 

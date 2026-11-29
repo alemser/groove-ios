@@ -27,7 +27,7 @@ struct UpdateNoticeSheet: View {
                         }
                         ReleaseNotesText(notes: notes)
                     }
-                case .installed, .failed:
+                case .installed, .failed, .restore:
                     Section {
                         ReleaseNotesText(notes: notice.message)
                     }
@@ -57,7 +57,7 @@ struct UpdateNoticeSheet: View {
                     answerButton(reminder.title, prominent: false) { await updates.remind(reminder) }
                 }
             }
-        case .installed, .failed:
+        case .installed, .failed, .restore:
             answerButton("OK") { updates.dismiss(notice) }
         }
     }

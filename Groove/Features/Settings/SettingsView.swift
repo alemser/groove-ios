@@ -127,6 +127,8 @@ struct SettingsView: View {
                         .foregroundStyle(Brand.muted)
                 }
 
+                BackupSection()
+
                 Section {
                     Button {
                         pendingPower = .restart

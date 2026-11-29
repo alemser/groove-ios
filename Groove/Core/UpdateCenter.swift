@@ -23,6 +23,12 @@ final class UpdateCenter {
     /// "Remind me tomorrow" (`dismiss`); nil otherwise.
     private var remindingRelease: String?
 
+    /// A restore this phone sent is running: the board restarts and the status is
+    /// read until it reports a restore other than `restoreBefore`, whose notice then
+    /// tells how it ended.
+    private(set) var isRestoring = false
+    private var restoreBefore: String?
+
     /// Time zones sent to a board during this app session, taken, refused or still on
     /// their way: each board/zone pair is sent once, so a board that refuses it or has
     /// no route for it is not asked on every read.
@@ -79,14 +85,25 @@ final class UpdateCenter {
         }
         do {
             status = try await CatalogService(settings: settings).updateStatus()
-        } catch where error.meansNoUpdater && status?.isChanging != true {
-            // No update service on this board. During an install the updater or
-            // the catalog restarts, so a refusal then keeps the last status.
+        } catch where error.meansNoUpdater && status?.isChanging != true && !isRestoring {
+            // No update service on this board. During an install or a restore the
+            // updater or the catalog restarts, so a refusal then keeps the last status.
             status = nil
         } catch {
             // A transient failure keeps the last status.
         }
+        if isRestoring, restoreFinished(before: restoreBefore, latest: status?.lastRestore) {
+            isRestoring = false
+        }
         statusRead()
+    }
+
+    /// The board took a backup to restore: it restarts now. The status is read until
+    /// it reports how the restore ended.
+    func restoreStarted() {
+        restoreBefore = status?.lastRestore?.key
+        isRestoring = true
+        syncPolling()
     }
 
     // MARK: Changes the person asks for
@@ -136,6 +153,8 @@ final class UpdateCenter {
             }
         case .installed, .failed:
             settings.updateNoticeMemory.acknowledgedResult = status?.lastResult?.key
+        case let .restore(result):
+            settings.updateNoticeMemory.acknowledgedRestore = result.key
         }
     }
 
@@ -209,7 +228,7 @@ final class UpdateCenter {
     }
 
     private func syncPolling() {
-        guard status?.isChanging == true else {
+        guard status?.isChanging == true || isRestoring else {
             stop()
             return
         }

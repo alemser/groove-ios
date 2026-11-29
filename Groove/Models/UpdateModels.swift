@@ -96,6 +96,9 @@ struct UpdateStatus: Decodable, Equatable {
     var askUser: Bool
     var lastCheck: UpdateCheck?
     var lastResult: UpdateResult?
+    /// The last restore of a backup; nil before the first, and from an updater older
+    /// than the field.
+    var lastRestore: RestoreResult?
     /// The IANA zone the board reads its night install window in, as a phone sent it
     /// (`PUT /system/updates/time_zone`); `""` until one did.
     var timeZone: String
@@ -217,6 +220,8 @@ struct UpdateNoticeMemory: Equatable {
     /// `UpdateResult.key` of the failed install the owner dismissed from Settings. The
     /// board has no field for it: it is this phone's "I've read it", as the notice's.
     var dismissedFailure: String?
+    /// `RestoreResult.key` of the last restore whose outcome was shown.
+    var acknowledgedRestore: String?
 }
 
 /// The one thing the app puts in front of the person about updates when it
@@ -228,6 +233,8 @@ enum UpdateNotice: Equatable, Identifiable {
     case installed(release: String, notes: String)
     /// `backOn`: the release the board runs again (`installed.release`).
     case failed(release: String, backOn: String)
+    /// How the last restore of a backup ended.
+    case restore(RestoreResult)
 
     var id: String {
         switch self {
@@ -235,6 +242,7 @@ enum UpdateNotice: Equatable, Identifiable {
         case let .available(release, _, _): "available-" + release
         case let .installed(release, _): "installed-" + release
         case let .failed(release, _): "failed-" + release
+        case let .restore(result): "restore-" + result.key
         }
     }
 
@@ -244,6 +252,7 @@ enum UpdateNotice: Equatable, Identifiable {
         case .available: "Update available"
         case let .installed(release, _): updatedTo(release)
         case .failed: "Update didn't work"
+        case let .restore(result): result.outcome == .restored ? "Backup restored" : "Restore didn't work"
         }
     }
 
@@ -253,12 +262,19 @@ enum UpdateNotice: Equatable, Identifiable {
         case .question: ""
         case let .available(_, notes, _), let .installed(_, notes): notes
         case let .failed(release, backOn): didNotWork(release, backOn: backOn)
+        case let .restore(result):
+            if result.outcome == .restored {
+                result.createdAt.map { "Oceano has the data and settings of the backup from \(Format.absolute($0))." }
+                    ?? "Oceano has the data and settings of the backup."
+            } else {
+                "The restore didn't work; Oceano is back as it was."
+            }
         }
     }
 
     /// The question first: until it has an answer the board does nothing else.
-    /// Then how the last install ended, once per install, then a release the board
-    /// asks about (`ask_user`).
+    /// Then how the last restore ended and how the last install ended, once each,
+    /// then a release the board asks about (`ask_user`).
     /// `questionDeferred`: the question was put away during this connection.
     /// `remindingRelease`: a reminder for that release is on its way to the board
     /// (the notice was swiped away), so its notice stays closed until the board answers.
@@ -270,6 +286,9 @@ enum UpdateNotice: Equatable, Identifiable {
     ) -> UpdateNotice? {
         if status.preference == .unset {
             return questionDeferred ? nil : .question
+        }
+        if let restore = status.lastRestore, restore.outcome != .unknown, restore.key != seen.acknowledgedRestore {
+            return .restore(restore)
         }
         if let result = status.lastResult, result.key != seen.acknowledgedResult {
             switch result.outcome {

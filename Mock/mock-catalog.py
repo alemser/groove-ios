@@ -45,6 +45,11 @@ Scenarios, for checking a screen against what a board does:
       mock's state; ask_user turns false once the release is put off.
       time_zone is "" until a phone sends one (PUT .../time_zone; 400 for "").
                   GET /system/logs answers a small gzip support log, 503 as above.
+                  Backup (groove-system docs/backup.md): GET /system/backup
+                  answers last_backup_at (null until a download), GET
+                  /system/backup/download a small archive and sets it, POST
+                  /system/restore takes any body and answers 202, with
+                  last_restore "restored" in /system/updates; 503 as above.
   MOCK_LOG=1      prints each request, with the seconds since start.
 """
 
@@ -278,7 +283,8 @@ def update_status_initial():
     s = {"preference": "ask_first", "time_zone": "", "phase": "idle",
          "installed": {"release": "2026.12.1", "components": [{"name": "groove-catalog", "version": "a1b2c3d"}]},
          "available": None, "approved_release": "",
-         "last_check": {"at": "2026-12-14T11:02:00Z", "error": ""}, "last_result": None}
+         "last_check": {"at": "2026-12-14T11:02:00Z", "error": ""}, "last_result": None,
+         "last_restore": None}
     if UPDATES == "unset":
         s.update(preference="unset", last_check=None)
     if UPDATES == "available":
@@ -295,6 +301,11 @@ def update_status_initial():
     return s
 
 UPDATE_STATUS = update_status_initial()
+# When the last whole backup was downloaded (groove-catalog's last_backup_at).
+LAST_BACKUP_AT = None
+
+def now_utc():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 # Release -> (remind, epoch seconds) of the last "put off" answer, as groove-updater keeps it.
 UPDATE_PUT_OFF = {}
 
@@ -429,10 +440,47 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Type", "application/gzip")
         self.send_header("Content-Disposition", "attachment; filename=oceano-mock-%s.log.gz" % time.strftime("%Y%m%d-%H%M%S", time.gmtime()))
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return True
+    def _raw_body(self):
+        """The request body as bytes: by Content-Length, or chunked as OkHttp streams a file."""
+        if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
+            out = b""
+            while True:
+                size = int(self.rfile.readline().strip() or b"0", 16)
+                if size == 0:
+                    self.rfile.readline(); return out
+                out += self.rfile.read(size); self.rfile.readline()
+        return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+    def _backup(self):
+        """The backup routes (groove-system docs/backup.md); False for any other path."""
+        global LAST_BACKUP_AT
+        path = urlparse(self.path).path
+        if self.command == "GET" and path == "/system/backup":
+            self._json({"last_backup_at": LAST_BACKUP_AT}); return True
+        if self.command == "GET" and path == "/system/backup/download":
+            import io, tarfile
+            stamp = time.strftime("%Y%m%d-%H%M", time.gmtime())
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+                meta = json.dumps({"format": 1, "created_at": now_utc(), "hostname": "oceano-mock",
+                                   "release": UPDATE_STATUS["installed"]["release"], "catalog_schema": 15}).encode()
+                info = tarfile.TarInfo("backup.json"); info.size = len(meta)
+                tar.addfile(info, io.BytesIO(meta))
+            b = buf.getvalue()
+            self.send_response(200); self.send_header("Content-Type", "application/gzip")
+            self.send_header("Content-Disposition", "attachment; filename=oceano-backup-oceano-mock-%s.tar.gz" % stamp)
+            self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+            LAST_BACKUP_AT = now_utc(); return True
+        if self.command == "POST" and path == "/system/restore":
+            self._raw_body()
+            if UPDATES == "off": self._json({"error": "groove-updater is not running"}, 503); return True
+            UPDATE_STATUS["last_restore"] = {"at": now_utc(), "outcome": "restored", "created_at": LAST_BACKUP_AT or now_utc()}
+            self._json(update_answer(UPDATE_STATUS), 202); return True
+        return False
     def do_GET(self):
         if self._rig_proxied(): return
         if self._updates(): return
         if self._logs(): return
+        if self._backup(): return
         p=urlparse(self.path); path=p.path
         m=re.match(r"/catalog/artwork/tracks/(\d+)",path)
         if m:
@@ -526,6 +574,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if self._failing(): return
         if self._rig_proxied(): return
         if self._updates(): return
+        if self._backup(): return
         global EDITION_QUESTION_OPEN
         if self.path=="/catalog/stylus/replace": return self._json(stylus_state())
         if self.path=="/catalog/user-releases/prefill-from-search": return self._json(prefill(self._body()))

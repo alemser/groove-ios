@@ -5,32 +5,20 @@ import XCTest
 /// `/system/logs`, as the app downloads it.
 final class SupportLogTests: XCTestCase {
     override func tearDown() {
-        StubProtocol.answer = nil
-        StubProtocol.requestCount = 0
+        StubProtocol.reset()
         super.tearDown()
     }
 
     /// The catalog route CatalogService.supportLog reads.
-    private func download() async throws -> DownloadedFile {
-        var api = APIClient(baseURL: URL(string: "http://\(StubProtocol.host):7073")!)
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [StubProtocol.self]
-        api.session = URLSession(configuration: config)
-        return try await api.download("/system/logs")
+    private func download() async throws -> URL {
+        try await StubProtocol.api().download(
+            "/system/logs", into: StubProtocol.scratch("support-log"), fallbackName: "oceano.log.gz", timeout: 5
+        )
     }
 
-    /// `CatalogService.supportLog()` as Settings calls it, against the stub. The settings
-    /// live in the test host's defaults, so the host there before is put back.
-    private func catalogSupportLog() async throws -> DownloadedFile {
-        let settings = AppSettings()
-        let previousHost = settings.host
-        settings.host = StubProtocol.host
-        URLProtocol.registerClass(StubProtocol.self)
-        defer {
-            URLProtocol.unregisterClass(StubProtocol.self)
-            settings.host = previousHost
-        }
-        return try await CatalogService(settings: settings).supportLog()
+    /// `CatalogService.supportLog()` as Settings calls it, against the stub.
+    private func catalogSupportLog() async throws -> URL {
+        try await StubProtocol.withCatalog { try await $0.supportLog(into: StubProtocol.scratch("support-log")) }
     }
 
     func testTheLogKeepsItsBytesAndTheBoardsFileName() async throws {
@@ -39,8 +27,8 @@ final class SupportLogTests: XCTestCase {
             "Content-Disposition": "attachment; filename=oceano-4bf2-20261126-101230.log.gz"], gzip)
         let log = try await download()
         XCTAssertEqual(StubProtocol.lastPath, "/system/logs")
-        XCTAssertEqual(log.name, "oceano-4bf2-20261126-101230.log.gz")
-        XCTAssertEqual(log.data, gzip)
+        XCTAssertEqual(log.lastPathComponent, "oceano-4bf2-20261126-101230.log.gz")
+        XCTAssertEqual(try Data(contentsOf: log), gzip)
     }
 
     /// groove-catalog's answers without the updater: updater off or down (503, 502).
@@ -76,18 +64,63 @@ final class SupportLogTests: XCTestCase {
 }
 
 /// Answers every request to `host` with `answer` (no answer: the connection fails), and
-/// records the path asked for and how many requests came.
-private final class StubProtocol: URLProtocol {
+/// records the request: its path, method, content type and body, and how many came.
+/// Shared by the tests of the board's file routes (support log, backup).
+final class StubProtocol: URLProtocol {
     static let host = "oceano.test"
     nonisolated(unsafe) static var answer: (status: Int, headers: [String: String], body: Data)?
     nonisolated(unsafe) static var lastPath: String?
+    nonisolated(unsafe) static var lastMethod: String?
+    nonisolated(unsafe) static var lastContentType: String?
+    nonisolated(unsafe) static var lastBody: Data?
     nonisolated(unsafe) static var requestCount = 0
+
+    /// An APIClient whose session answers through the stub.
+    static func api() -> APIClient {
+        var api = APIClient(baseURL: URL(string: "http://\(host):7073")!)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubProtocol.self]
+        api.session = URLSession(configuration: config)
+        return api
+    }
+
+    /// A CatalogService as the screens make it, against the stub. The settings live in
+    /// the test host's defaults, so the host there before is put back.
+    @MainActor
+    static func withCatalog<T>(_ call: (CatalogService) async throws -> T) async throws -> T {
+        let settings = AppSettings()
+        let previousHost = settings.host
+        settings.host = host
+        URLProtocol.registerClass(StubProtocol.self)
+        defer {
+            URLProtocol.unregisterClass(StubProtocol.self)
+            settings.host = previousHost
+        }
+        return try await call(CatalogService(settings: settings))
+    }
+
+    /// A directory of its own under the test's temporary directory.
+    static func scratch(_ name: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("tests-\(name)", isDirectory: true)
+    }
+
+    static func reset() {
+        answer = nil
+        lastPath = nil
+        lastMethod = nil
+        lastContentType = nil
+        lastBody = nil
+        requestCount = 0
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == host }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
         Self.lastPath = request.url?.path
+        Self.lastMethod = request.httpMethod
+        Self.lastContentType = request.value(forHTTPHeaderField: "Content-Type")
+        Self.lastBody = request.httpBody ?? request.httpBodyStream.map(Self.read)
         Self.requestCount += 1
         guard let answer = Self.answer, let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil, headerFields: answer.headers) else {
@@ -100,4 +133,17 @@ private final class StubProtocol: URLProtocol {
     }
 
     override func stopLoading() {}
+
+    private static func read(_ stream: InputStream) -> Data {
+        var data = Data()
+        stream.open()
+        defer { stream.close() }
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let n = stream.read(&buffer, maxLength: buffer.count)
+            if n <= 0 { break }
+            data.append(buffer, count: n)
+        }
+        return data
+    }
 }
