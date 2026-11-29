@@ -117,6 +117,8 @@ struct UpdateStatus: Decodable, Equatable {
 
         var id: String { release }
         var label: String { releaseLabel(release, name: name) }
+        /// The "What's new" sheet's title.
+        var notesTitle: String { "What's new in \(label)" }
     }
 
     struct UpdateCheck: Decodable, Equatable {

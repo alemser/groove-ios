@@ -80,6 +80,7 @@ final class UpdateModelsTests: XCTestCase {
         var s = try decode(namedExample)
         XCTAssertEqual(s.installedLabel, "1.0")
         XCTAssertEqual(s.statusLine(seen: nothingSeen), "Available: 1.1")
+        XCTAssertEqual(s.available?.notesTitle, "What's new in 1.1")
         XCTAssertEqual(
             UpdateNotice.next(for: s, seen: UpdateNoticeMemory(acknowledgedResult: s.lastResult?.key), questionDeferred: false),
             .available(release: "2026.12.2", notes: "Fixes the screen staying dim after Bluetooth pauses.", security: false)
@@ -91,7 +92,25 @@ final class UpdateModelsTests: XCTestCase {
         s.lastResult?.outcome = .rolledBack
         s.lastResult?.release = "2026.12.2"
         s.lastResult?.name = "1.1"
+        // groove-updater keeps the running release's name across a rollback.
         XCTAssertEqual(s.statusLine(seen: nothingSeen), "The update to 1.1 did not work; Oceano is back on 1.0")
+    }
+
+    /// A board written from an image of 1.0 has installed nothing yet: its
+    /// running release is named all the same (groove-updater reads the name
+    /// the image recorded), with no last result.
+    func testAnImageBoardShowsItsReleaseName() throws {
+        var s = try decode(namedExample)
+        s.lastResult = nil
+        s.available = nil
+        XCTAssertEqual(s.installedLabel, "1.0")
+        XCTAssertEqual(s.statusLine(seen: nothingSeen), "Up to date")
+        XCTAssertNil(UpdateNotice.next(for: s, seen: nothingSeen, questionDeferred: false))
+    }
+
+    /// A release without a name is titled by its number.
+    func testNotesTitleFallsBackToTheNumber() {
+        XCTAssertEqual(available.notesTitle, "What's new in 2026.12.2")
     }
 
     private func decode(_ json: String) throws -> UpdateStatus {
