@@ -28,7 +28,7 @@ struct ReleaseNotesSheet: View {
             }
             .scrollContentBackground(.hidden)
             .grooveScreenBackground()
-            .navigationTitle("What's new in \(release.release)")
+            .navigationTitle(release.notesTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
