@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// Hub for the amplifier: its own attributes and profiles (Configuration),
-/// the other devices around it (Equipment), and the live remote — shown
-/// only with a paired IR bridge and something learned to control.
+/// Hub for the amplifier: its own attributes, profiles and remote commands
+/// (Configuration), and the live remote, shown once something is learned
+/// to control. Its inputs and the equipment around it are their own rows in
+/// Remote Control.
 struct AmplifierView: View {
     enum Section: String, CaseIterable, Identifiable {
         case configuration = "Configuration"
-        case equipment = "Equipment"
         case remote = "Remote"
         var id: String { rawValue }
     }
@@ -21,24 +21,24 @@ struct AmplifierView: View {
     private var remoteAvailable: Bool { model.remoteAvailable(with: equipmentModel) }
 
     private var visibleSections: [Section] {
-        remoteAvailable ? Section.allCases : [.configuration, .equipment]
+        remoteAvailable ? Section.allCases : [.configuration]
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Section", selection: $section) {
-                ForEach(visibleSections) { Text($0.rawValue).tag($0) }
+            if visibleSections.count > 1 {
+                Picker("Section", selection: $section) {
+                    ForEach(visibleSections) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .padding(.top, 8)
+                .padding(.bottom, 4)
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
 
             switch section {
             case .configuration:
                 AmplifierConfigView(ampModel: model, equipmentModel: equipmentModel)
-            case .equipment:
-                AmplifierEquipmentTab(model: equipmentModel)
             case .remote:
                 AmplifierRemoteTab(model: model, equipmentModel: equipmentModel)
             }

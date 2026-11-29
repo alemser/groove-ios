@@ -200,18 +200,92 @@ struct RigSnapshot: Decodable {
     var amplifier: RigAmplifierStatus?
 
     /// Some IR bridge is paired, so IR control can work at all. A new
-    /// installation has none until it's paired (Rig › IR Bridge); until
-    /// then remote buttons and learning are hidden and the amplifier's
-    /// input is set by hand.
+    /// installation has none until it's paired (Hi-Fi › Remote Control ›
+    /// IR Bridge), the first step of setting up remote control.
     var irBridgePaired: Bool {
         guard let backends else { return true }
         return backends.contains(where: \.paired)
     }
+
+    /// The amplifier's remote buttons and how many of them work: taught,
+    /// or shipped with its profile.
+    var amplifierButtons: (learned: Int, total: Int) {
+        let actions = targets.first { $0.id == "amplifier" }?.actions.values.map(\.learned) ?? []
+        return (actions.filter { $0 }.count, actions.count)
+    }
 }
 
-/// The "Rig" switch (`/rig/control`). A new installation ships it off.
+/// The "Remote Control" switch (`/rig/control`). A new installation ships it off.
 struct RigControl: Codable {
     var enabled: Bool
+}
+
+/// `GET /rig/devicelink`: the DeviceLink discovery switch, and whether this
+/// board has DeviceLink at all. DeviceLink is not part of the product: a
+/// board without it (`available` false) shows nothing of it.
+struct RigDeviceLinkSwitch: Decodable {
+    var enabled: Bool
+    var available: Bool
+}
+
+/// Where remote control stands: what the Hi-Fi row says, and which setup
+/// steps Remote Control shows. Remote control is infrared, so an IR bridge
+/// comes first; a board with DeviceLink can control its devices through
+/// their own bridges without one.
+struct RemoteControlSetup: Equatable {
+    var enabled: Bool
+    var bridgePaired: Bool
+    var deviceLinkAvailable: Bool
+    var hasAmplifier: Bool
+    /// The amplifier takes commands through its own device (a control
+    /// endpoint, as a DeviceLink amplifier has): nothing to teach.
+    var amplifierNeedsNoTeaching: Bool
+    var learnedButtons: Int
+    var totalButtons: Int
+
+    enum Step: CaseIterable { case bridge, amplifier, teach }
+    enum StepState { case done, current, locked }
+
+    init(enabled: Bool, snapshot: RigSnapshot?, deviceLinkAvailable: Bool) {
+        self.enabled = enabled
+        bridgePaired = snapshot?.irBridgePaired ?? false
+        self.deviceLinkAvailable = deviceLinkAvailable
+        // With the switch on, groove-rig reports an amplifier only once one is set up.
+        hasAmplifier = snapshot?.amplifier != nil
+        amplifierNeedsNoTeaching = snapshot?.amplifier?.controlEndpoint == true
+        let buttons = snapshot?.amplifierButtons ?? (learned: 0, total: 0)
+        learnedButtons = buttons.learned
+        totalButtons = buttons.total
+    }
+
+    /// Something can be controlled: the amplifier, inputs and equipment show.
+    var isReady: Bool { bridgePaired || deviceLinkAvailable }
+
+    private func isDone(_ step: Step) -> Bool {
+        switch step {
+        case .bridge: isReady
+        case .amplifier: hasAmplifier
+        case .teach: amplifierNeedsNoTeaching || (totalButtons > 0 && learnedButtons == totalButtons)
+        }
+    }
+
+    /// Done, the one to do now, or waiting for an earlier one.
+    func state(of step: Step) -> StepState {
+        if isDone(step) { return .done }
+        let earlier = Step.allCases.prefix { $0 != step }
+        return earlier.allSatisfy(isDone) ? .current : .locked
+    }
+
+    var isComplete: Bool { Step.allCases.allSatisfy(isDone) }
+
+    /// One line for the Hi-Fi row.
+    var statusText: String {
+        guard enabled else { return "Off" }
+        if !isDone(.bridge) { return "Needs an IR bridge" }
+        if !isDone(.amplifier) { return "Choose your amplifier" }
+        if !isDone(.teach) { return "\(learnedButtons) of \(totalButtons) buttons taught" }
+        return "Ready"
+    }
 }
 
 
@@ -353,6 +427,15 @@ struct RigEquipmentItem: Decodable, Identifiable, Hashable {
     /// whose profile is active). Its buttons are the device's own keys,
     /// sent with nothing to learn and no IR bridge.
     var devicelink: String?
+
+    /// The SF Symbol it's listed with, by its role.
+    var icon: String {
+        switch role {
+        case "physical_media": "opticaldisc"
+        case "streaming": "dot.radiowaves.left.and.right"
+        default: "appletvremote.gen4"
+        }
+    }
 
     func label(for action: String) -> String {
         if rigPowerKeys.contains(action) { return "Power" }
@@ -537,7 +620,37 @@ struct RigInputConfig: Codable, Identifiable, Hashable {
     var id: String
     var label: String
     var visible: Bool
-    var recognitionPolicy: String?
+    var recognitionPolicy: RigRecognitionPolicy?
+}
+
+/// What Oceano does with what plays on an input: groove-rig stores it,
+/// groove-identity applies it while the amplifier is on that input. The wire
+/// also carries "auto" (the default, and older setups), which
+/// groove-identity treats as library, so it reads as `.library` here.
+enum RigRecognitionPolicy: String, CaseIterable, Identifiable, Hashable, Encodable, UnknownTolerantDecodable {
+    case library
+    case displayOnly = "display_only"
+    case off
+
+    static var unknown: Self { .library }
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .library: "Save to Library"
+        case .displayOnly: "Show on Screen Only"
+        case .off: "Don't Recognise"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .library: "Recognised, shown on the screen and kept in your listening history."
+        case .displayOnly: "Recognised and shown on the screen; nothing is kept. For radio or a friend's records."
+        case .off: "Oceano doesn't try to recognise what plays here."
+        }
+    }
 }
 
 /// The amplifier's own config (maker/model/timing/inputs) — distinct from

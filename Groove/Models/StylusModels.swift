@@ -37,7 +37,24 @@ struct StylusMetrics: Decodable {
     var stylusHoursTotal: Double
     var remainingHours: Double
     var wearPercent: Double
-    var state: String
+    var state: StylusCondition
+}
+
+/// How worn the stylus is, as groove-catalog judges it from its rated
+/// lifetime. A value a newer catalog adds reads as healthy.
+enum StylusCondition: String, UnknownTolerantDecodable {
+    case healthy, plan, soon, overdue
+
+    static var unknown: Self { .healthy }
+
+    var title: String {
+        switch self {
+        case .overdue: "Overdue"
+        case .soon: "Replace Soon"
+        case .plan: "Plan Replacement"
+        case .healthy: "Healthy"
+        }
+    }
 }
 
 struct StylusState: Decodable {

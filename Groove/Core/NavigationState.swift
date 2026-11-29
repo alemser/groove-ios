@@ -9,7 +9,7 @@ import Observation
 @Observable
 final class NavigationState {
     enum Tab: String, Hashable {
-        case home, library, rig, settings
+        case home, library, hifi, settings
     }
 
     private let defaults = UserDefaults.standard
@@ -41,7 +41,7 @@ final class NavigationState {
             selectedTab = .library
             isAssociationReviewPresented = true
         case .stylus:
-            selectedTab = .rig
+            selectedTab = .hifi
             isStylusPresented = true
         }
     }

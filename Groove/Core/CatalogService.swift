@@ -653,13 +653,13 @@ struct CatalogService {
     // MARK: DeviceLink devices (groove-rig docs/devicelink.md)
 
     /// The "DeviceLink devices" switch: whether the rig looks for DeviceLink
-    /// bridges on the network. Same `{enabled}` shape as the Rig switch.
-    func rigDeviceLink() async throws -> RigControl {
+    /// bridges on the network, and whether this board has DeviceLink at all.
+    func rigDeviceLink() async throws -> RigDeviceLinkSwitch {
         try await api.get("/rig/devicelink")
     }
 
     @discardableResult
-    func rigSetDeviceLink(enabled: Bool) async throws -> RigControl {
+    func rigSetDeviceLink(enabled: Bool) async throws -> RigDeviceLinkSwitch {
         try await api.patch("/rig/devicelink", body: RigControl(enabled: enabled))
     }
 

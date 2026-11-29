@@ -20,12 +20,11 @@ struct AmplifierProfileDocument: FileDocument {
     }
 }
 
-/// Editable amplifier config: device attributes, the inputs table, and
-/// profile management — mirrors the web studio's Amplifier tab. "No
-/// Amplifier" is the first choice, and what a new installation shows.
+/// Editable amplifier config: device attributes, its remote commands, and
+/// profile management. "No Amplifier" is the first choice, and what a new
+/// installation shows. Its inputs are edited in Remote Control › Inputs.
 struct AmplifierConfigView: View {
-    /// The live rig state: whether an IR bridge is paired, and the input
-    /// the amplifier is on (set by hand when there is no bridge).
+    /// The live rig state: whether an IR bridge is paired.
     let ampModel: AmplifierModel
     let equipmentModel: EquipmentRemoteModel
 
@@ -41,7 +40,6 @@ struct AmplifierConfigView: View {
     @State private var controlUrl = ""
     @State private var showAdvanced = false
     @State private var standbyTimeoutMins = ""
-    @State private var inputs: [RigInputConfig] = []
     @State private var useInputForFormat = true
 
     /// "" is "No Amplifier". Seeded once from the active profile.
@@ -124,7 +122,7 @@ struct AmplifierConfigView: View {
                 }
             }
         } message: {
-            Text("Everything adding it created goes with it; the amplifier it replaced comes back. It can be added again from Rig › Found on Your Network.")
+            Text("Everything adding it created goes with it; the amplifier it replaced comes back. It can be added again from Remote Control › Found on Your Network.")
         }
         .fileExporter(isPresented: $showExporter, document: exportDocument, contentType: .json, defaultFilename: "amplifier-profile") { _ in }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
@@ -170,47 +168,9 @@ struct AmplifierConfigView: View {
             }
 
             // A DeviceLink amplifier is switched and read through its own
-            // bridge: no IR commands to teach, no input to tell by hand.
-            if activeDeviceLink != nil {
-                EmptyView()
-            } else if bridgePaired {
+            // bridge: no IR commands to teach.
+            if activeDeviceLink == nil, bridgePaired {
                 commandsSection
-            } else {
-                currentInputSection
-            }
-
-            Section {
-                ForEach($inputs) { $input in
-                    VStack(alignment: .leading, spacing: 8) {
-                        TextField("Label", text: $input.label)
-                            .disabled(activeDeviceLink != nil)
-                        Toggle("Visible", isOn: $input.visible)
-                        Picker("Recognition", selection: Binding(
-                            get: { input.recognitionPolicy ?? "auto" },
-                            set: { input.recognitionPolicy = $0 }
-                        )) {
-                            Text("Auto").tag("auto")
-                            Text("Library").tag("library")
-                            Text("Display Only").tag("display_only")
-                            Text("Off").tag("off")
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                .onDelete(perform: activeDeviceLink == nil ? { inputs.remove(atOffsets: $0) } : nil)
-
-                if activeDeviceLink == nil {
-                    Button {
-                        inputs.append(RigInputConfig(id: "_new_\(UUID().uuidString)", label: "New Input", visible: true, recognitionPolicy: "auto"))
-                    } label: {
-                        Label("Add Input", systemImage: "plus")
-                    }
-                }
-            } header: {
-                Text("Inputs")
-            } footer: {
-                Text("What each source is called and whether recognition runs on it.")
-                    .foregroundStyle(Brand.muted)
             }
 
             Section {
@@ -288,8 +248,7 @@ struct AmplifierConfigView: View {
         selectedProfileId == (model.activeProfileId ?? "")
     }
 
-    /// Whether an IR bridge is paired: without one, learning is hidden and
-    /// the input is set by hand.
+    /// Whether an IR bridge is paired: without one there is nothing to teach.
     private var bridgePaired: Bool { ampModel.snapshot?.irBridgePaired ?? true }
 
     private var profileSection: some View {
@@ -337,30 +296,6 @@ struct AmplifierConfigView: View {
                 }
             }
             .foregroundStyle(Brand.muted)
-        }
-    }
-
-    /// Without an IR bridge Oceano can't switch inputs, but knowing which
-    /// one is selected still tells it a record from a disc. Setting it here
-    /// records it without sending anything.
-    private var currentInputSection: some View {
-        Section {
-            Picker("Amplifier Is On", selection: Binding(
-                get: { ampModel.amplifier?.activeInputId ?? "" },
-                set: { id in Task { await ampModel.resyncInput(id: id) } }
-            )) {
-                if (ampModel.amplifier?.activeInputId ?? "").isEmpty {
-                    Text("Choose…").tag("")
-                }
-                ForEach(ampModel.visibleInputs) { input in
-                    Text(input.label).tag(input.id)
-                }
-            }
-        } header: {
-            Text("Current Input")
-        } footer: {
-            Text("Without an IR bridge Oceano can't switch inputs; this only tells it which one you selected, so it knows a record from a disc. Change it here when you switch inputs on the amplifier.")
-                .foregroundStyle(Brand.muted)
         }
     }
 
@@ -462,7 +397,6 @@ struct AmplifierConfigView: View {
         stateProviderUrl = config.stateProvider?.url ?? ""
         controlUrl = config.stateProvider?.controlUrl ?? ""
         standbyTimeoutMins = config.standbyTimeoutMins.map(String.init) ?? ""
-        inputs = config.inputs ?? []
         useInputForFormat = model.useAmplifierInputForFormat
         if !selectionSeeded {
             // Nothing is preselected: with no amplifier, "No Amplifier".
@@ -471,12 +405,9 @@ struct AmplifierConfigView: View {
         }
     }
 
+    /// Leaves `inputs` out: they are saved one by one from Remote Control ›
+    /// Inputs, and the server keeps a field the patch omits.
     private func save() async {
-        let outboundInputs = inputs.map { input -> RigInputConfig in
-            var i = input
-            if i.id.hasPrefix("_new_") { i.id = "" }
-            return i
-        }
         let patch = RigAmplifierConfig(
             profileId: nil,
             maker: maker.nonEmpty,
@@ -485,7 +416,6 @@ struct AmplifierConfigView: View {
             warmUpSecs: Int(warmUpSecs),
             standbyTimeoutMins: Int(standbyTimeoutMins),
             cycle: model.config?.cycle,
-            inputs: outboundInputs,
             stateProvider: RigStateProvider(
                 url: stateProviderUrl.trimmingCharacters(in: .whitespaces),
                 controlUrl: controlUrl.trimmingCharacters(in: .whitespaces)

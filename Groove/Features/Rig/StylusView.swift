@@ -97,7 +97,7 @@ struct StylusView: View {
                         .padding(.top, 4)
                 }
 
-                WearRing(percent: m.wearPercent, color: conditionColor(m.state))
+                WearRing(percent: m.wearPercent, color: m.state.color)
                     .frame(width: 200, height: 200)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 36)
@@ -105,7 +105,7 @@ struct StylusView: View {
                 VStack(spacing: 12) {
                     StatRow(label: "PLAYED", value: String(format: "%.0f h", m.stylusHoursTotal))
                     StatRow(label: "REMAINING", value: String(format: "%.0f h", m.remainingHours))
-                    StatRow(label: "STATUS", value: conditionTitle(m.state), valueColor: conditionColor(m.state))
+                    StatRow(label: "STATUS", value: m.state.title, valueColor: m.state.color)
                 }
 
                 Text("Counted automatically from recognized vinyl plays. No manual log.")
@@ -119,23 +119,6 @@ struct StylusView: View {
         }
     }
 
-    private func conditionTitle(_ state: String) -> String {
-        switch state {
-        case "overdue": return "Overdue"
-        case "soon": return "Replace Soon"
-        case "plan": return "Plan Replacement"
-        default: return "Healthy"
-        }
-    }
-
-    private func conditionColor(_ state: String) -> Color {
-        switch state {
-        case "overdue": return Brand.err
-        case "soon": return Brand.warn
-        case "plan": return Brand.gold
-        default: return Brand.ok
-        }
-    }
 
     // MARK: - Stylus definition
 
@@ -370,30 +353,45 @@ struct StylusView: View {
 }
 
 /// Wear gauge: a track circle with the worn fraction drawn clockwise from 12 o'clock.
-private struct WearRing: View {
+/// The stylus wear ring: full size on Stylus Tracking, compact on the
+/// Hi-Fi card.
+struct WearRing: View {
     var percent: Double
     var color: Color
+    var compact = false
 
     var body: some View {
+        let line: CGFloat = compact ? 8 : 14
         ZStack {
             Circle()
-                .stroke(Brand.cardElevated, lineWidth: 14)
+                .stroke(Brand.cardElevated, lineWidth: line)
             Circle()
                 .trim(from: 0, to: min(max(percent, 0), 100) / 100)
-                .stroke(color, style: StrokeStyle(lineWidth: 14, lineCap: .round))
+                .stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            VStack(spacing: 6) {
-                Text(String(format: "%.1f%%", percent))
-                    .font(.system(size: 44, weight: .semibold).monospacedDigit())
+            VStack(spacing: compact ? 2 : 6) {
+                Text(String(format: compact ? "%.0f%%" : "%.1f%%", percent))
+                    .font(.system(size: compact ? 20 : 44, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Brand.text)
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
                 Text("WORN")
-                    .font(.caption.weight(.semibold))
+                    .font((compact ? Font.caption2 : .caption).weight(.semibold))
                     .tracking(0.6)
                     .foregroundStyle(Brand.muted)
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, compact ? 8 : 24)
+        }
+    }
+}
+
+extension StylusCondition {
+    var color: Color {
+        switch self {
+        case .overdue: Brand.err
+        case .soon: Brand.warn
+        case .plan: Brand.gold
+        case .healthy: Brand.ok
         }
     }
 }

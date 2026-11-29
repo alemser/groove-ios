@@ -50,7 +50,7 @@ struct AmplifierEquipmentTab: View {
             }
             Button("Cancel", role: .cancel) { pendingDeleteOffsets = nil }
         } message: {
-            Text("Its learned remote commands are removed too — you'd have to re-teach them if you add it back. A DeviceLink device can be added again from Rig › Found on Your Network.")
+            Text("Its learned remote commands are removed too — you'd have to re-teach them if you add it back. A DeviceLink device can be added again from Remote Control › Found on Your Network.")
         }
     }
 
@@ -81,15 +81,7 @@ struct AmplifierEquipmentTab: View {
     }
 
     private func row(_ item: RigEquipmentItem) -> some View {
-        IconRow(title: item.label, subtitle: subtitle(item), icon: icon(for: item), tint: Brand.teal)
-    }
-
-    private func icon(for item: RigEquipmentItem) -> String {
-        switch item.role {
-        case "physical_media": return "opticaldisc"
-        case "streaming": return "dot.radiowaves.left.and.right"
-        default: return "appletvremote.gen4"
-        }
+        IconRow(title: item.label, subtitle: subtitle(item), icon: item.icon, tint: Brand.teal)
     }
 
     private func subtitle(_ item: RigEquipmentItem) -> String {

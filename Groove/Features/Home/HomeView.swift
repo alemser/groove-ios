@@ -377,8 +377,8 @@ struct HomeView: View {
             quickLink(title: "Library", subtitle: "Browse your albums", icon: "square.stack") {
                 navigation.selectedTab = .library
             }
-            quickLink(title: "Rig", subtitle: "Stylus and amplifier", icon: "hifispeaker.and.homepod") {
-                navigation.selectedTab = .rig
+            quickLink(title: "Hi-Fi", subtitle: "Stylus and remote control", icon: "hifispeaker.and.homepod") {
+                navigation.selectedTab = .hifi
             }
             quickLink(title: "Settings", subtitle: "Catalog server, recognition & enrichers, stack health", icon: "gearshape") {
                 navigation.selectedTab = .settings

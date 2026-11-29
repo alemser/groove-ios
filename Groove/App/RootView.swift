@@ -44,10 +44,10 @@ struct MainTabView: View {
                     .badge(attention.count)
                     .tag(NavigationState.Tab.library)
 
-                RigView()
-                    .tabItem { Label("Rig", systemImage: "hifispeaker.and.homepod") }
+                HiFiView()
+                    .tabItem { Label("Hi-Fi", systemImage: "hifispeaker.and.homepod") }
                     .badge(attention.rigAttentionCount)
-                    .tag(NavigationState.Tab.rig)
+                    .tag(NavigationState.Tab.hifi)
 
                 SettingsView()
                     .tabItem { Label("Settings", systemImage: "gearshape") }

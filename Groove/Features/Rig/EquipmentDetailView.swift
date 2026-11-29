@@ -46,7 +46,7 @@ struct EquipmentDetailView: View {
                 EquipmentButtonsSection(item: currentItem, model: model, onLearn: { _ in }, onAddButton: {})
             } else if currentItem.hasRemote, !(model.snapshot?.irBridgePaired ?? true) {
                 Section {
-                    Text("Its remote buttons appear once an IR bridge is paired, in Rig › IR Bridge.")
+                    Text("Its remote buttons appear once an IR bridge is paired, in Hi-Fi › Remote Control › IR Bridge.")
                         .foregroundStyle(Brand.muted)
                 }
             } else if currentItem.hasRemote {
@@ -116,7 +116,7 @@ struct EquipmentDetailView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             if currentItem.devicelink != nil {
-                Text("Everything adding it created goes with it. It can be added again from Rig › Found on Your Network.")
+                Text("Everything adding it created goes with it. It can be added again from Remote Control › Found on Your Network.")
             }
         }
     }

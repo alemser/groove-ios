@@ -4,12 +4,15 @@ import Observation
 /// DeviceLink devices (groove-rig `docs/devicelink.md`): equipment with a
 /// network bridge built in, found by the rig on the LAN and added in one
 /// tap, with a remote built from the device's own description — no IR
-/// bridge, nothing to learn. Opt-in behind the "DeviceLink Devices" switch.
+/// bridge, nothing to learn. Opt-in behind the "DeviceLink Devices" switch,
+/// and only on a board that has DeviceLink: it is not part of the product.
 @MainActor
 @Observable
 final class DeviceLinkModel {
-    /// The switch; nil until loaded (or on a rig without DeviceLink).
+    /// The switch; nil until loaded, or on a board without DeviceLink.
     var enabled: Bool?
+    /// This board has DeviceLink (its switch on or a device added).
+    var available: Bool { enabled != nil }
     /// Every device found, added or not, while the switch is on.
     var devices: [RigDeviceLinkDevice] = []
     var isScanning = false
@@ -30,10 +33,14 @@ final class DeviceLinkModel {
         guard let settings else { return }
         let service = CatalogService(settings: settings)
         do {
-            enabled = try await service.rigDeviceLink().enabled
+            let link = try await service.rigDeviceLink()
+            // A board without DeviceLink shows nothing of it.
+            enabled = link.available ? link.enabled : nil
         } catch {
-            // A rig without DeviceLink: no switch to show.
             enabled = nil
+        }
+        guard enabled != nil else {
+            devices = []
             return
         }
         devices = enabled == true ? ((try? await service.rigDeviceLinkDevices()) ?? devices) : []
