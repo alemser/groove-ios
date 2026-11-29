@@ -60,8 +60,9 @@ Respond in **Portuguese (pt-BR)**. Code, comments, commit messages, and docs sta
 - `Core/APIClient.swift` — thin HTTP client; `Error.localizedForDisplay` is the one place error
   text is decided, don't reimplement `(error as? APIError)?.localizedDescription ?? ...` inline.
   GET requests are tried up to three times with backoff (mDNS resolution on cold launch is flaky),
-  except the support log download, which the board builds again for each request — see the file's
-  `execute(_:)` doc comment before changing retry behavior.
+  except file downloads (the support log, a backup), which the board builds again for each request
+  — see the file's `execute(_:)` doc comment before changing retry behavior. `download` writes a
+  file straight to disk and `upload` sends one from disk: a backup is tens of MB, never in memory.
 - `Core/Poller.swift` — shared polling-loop primitive; every screen that polls the catalog for
   live state (`NowPlayingModel`, `CatalogSessionModel`, `AttentionCenter`) uses this instead of
   hand-rolling a `Task` loop. Add new pollers here, don't duplicate the loop shape.
@@ -82,10 +83,12 @@ Respond in **Portuguese (pt-BR)**. Code, comments, commit messages, and docs sta
   red line.
 - `Core/UpdateCenter.swift` — the connected board's update status (groove-updater, through
   groove-catalog's `/system/updates`), app-wide: `MainTabView` presents its `notice` (the first-use
-  question, an available release, an install's outcome) and Settings → Updates reads it. What to
-  show for a status is decided in `Models/UpdateModels.swift` (pure, tested in `GrooveTests`). What
-  the phone already showed is kept per board in `AppSettings`. A 502/503 means the board has no
-  update service: nothing about updates shows.
+  question, an available release, an install's outcome, a restore's outcome) and Settings → Updates
+  reads it. What to show for a status is decided in `Models/UpdateModels.swift` (pure, tested in
+  `GrooveTests`). What the phone already showed is kept per board in `AppSettings`. A 502/503 means
+  the board has no update service: nothing about updates shows. After Settings → Backup sends a
+  backup to restore (`Features/Settings/BackupSection.swift`, groove-system `docs/backup.md`), it
+  reads the board until `last_restore` changes.
 - `Core/WifiSetupClient.swift` / `Features/Onboarding/` — the board's Wi-Fi setup routes
   (groove-provision's `PROTOCOL.md`); the setup network's prefix and address must match
   it exactly. iOS joins a network from an app only with the Hotspot Configuration capability, which

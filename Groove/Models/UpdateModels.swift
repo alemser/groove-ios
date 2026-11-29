@@ -45,6 +45,8 @@ enum UpdatePhase: String, UnknownTolerantDecodable {
     case installing
     case verifying
     case rollingBack = "rolling_back"
+    /// A backup is being restored (groove-system docs/backup.md): no install starts meanwhile.
+    case restoring
     case unknown
 
     /// The install has touched the board: an approval can no longer be withdrawn.
@@ -53,13 +55,13 @@ enum UpdatePhase: String, UnknownTolerantDecodable {
     var installStarted: Bool {
         switch self {
         case .installing, .verifying, .rollingBack: true
-        case .idle, .checking, .downloading, .waitingForIdle, .unknown: false
+        case .idle, .checking, .downloading, .waitingForIdle, .restoring, .unknown: false
         }
     }
 
-    /// The release is being fetched, switched in or rolled back: nothing can be
-    /// approved, and the app keeps reading the status.
-    var isInstalling: Bool { self == .downloading || installStarted }
+    /// The release is being fetched, switched in or rolled back, or a backup is being
+    /// restored: nothing can be approved, and the app keeps reading the status.
+    var isInstalling: Bool { self == .downloading || self == .restoring || installStarted }
 }
 
 /// What holds back a release that would install now (`waiting_for`).
@@ -96,6 +98,9 @@ struct UpdateStatus: Decodable, Equatable {
     var askUser: Bool
     var lastCheck: UpdateCheck?
     var lastResult: UpdateResult?
+    /// The last restore of a backup; nil before the first, and from an updater older
+    /// than the field.
+    var lastRestore: RestoreResult?
     /// The IANA zone the board reads its night install window in, as a phone sent it
     /// (`PUT /system/updates/time_zone`); `""` until one did.
     var timeZone: String
@@ -103,14 +108,22 @@ struct UpdateStatus: Decodable, Equatable {
     struct InstalledRelease: Decodable, Equatable {
         /// `""` on a board written from an image that was not a release.
         var release: String
+        /// Nil unless the board installed the running release itself.
+        var name: String?
+
+        var label: String { releaseLabel(release, name: name) }
     }
 
     struct AvailableRelease: Decodable, Equatable, Identifiable {
         var release: String
+        var name: String?
         var notes: String
         var security: Bool
 
         var id: String { release }
+        var label: String { releaseLabel(release, name: name) }
+        /// The "What's new" sheet's title.
+        var notesTitle: String { "What's new in \(label)" }
     }
 
     struct UpdateCheck: Decodable, Equatable {
@@ -121,12 +134,14 @@ struct UpdateStatus: Decodable, Equatable {
 
     struct UpdateResult: Decodable, Equatable {
         var release: String
+        var name: String?
         var outcome: UpdateOutcome
         var at: String
         var notes: String
 
         /// Tells this install apart from any other, so the phone acknowledges it once.
         var key: String { release + "@" + at }
+        var label: String { releaseLabel(release, name: name) }
     }
 }
 
@@ -146,7 +161,7 @@ extension UpdateStatus {
     }
 
     /// The board's version, for Settings.
-    var installedLabel: String { installed.release.nonEmpty ?? "Not a release" }
+    var installedLabel: String { installed.label.nonEmpty ?? "Not a release" }
 
     /// Something plays and holds the approved release back, as the board says
     /// (`waiting_for`). An updater older than the field reports `waiting_for_idle`
@@ -171,16 +186,17 @@ extension UpdateStatus {
     /// "What the apps show"). It depends on the board's state, and on this phone only
     /// for a failure the owner dismissed here.
     func statusLine(seen: UpdateNoticeMemory) -> String {
+        if phase == .restoring { return restoringLine }
         if phase.installStarted { return "Updating — Oceano will be unreachable for a few minutes" }
         if isWaitingToInstall {
             return heldByPlayback ? "Will install when the record ends" : "Starting the update…"
         }
-        if let available { return "Available: \(available.release)" }
+        if let available { return "Available: \(available.label)" }
         if let failure = reportedFailure(seen: seen) {
-            return didNotWork(failure.release, backOn: installed.release)
+            return didNotWork(failure.label, backOn: installed.label)
         }
         if let lastResult, lastResult.outcome == .installed, lastResult.release == installed.release {
-            return updatedTo(lastResult.release)
+            return updatedTo(lastResult.label)
         }
         if lastCheck == nil { return "Not checked yet" }
         return "Up to date"
@@ -217,6 +233,8 @@ struct UpdateNoticeMemory: Equatable {
     /// `UpdateResult.key` of the failed install the owner dismissed from Settings. The
     /// board has no field for it: it is this phone's "I've read it", as the notice's.
     var dismissedFailure: String?
+    /// `RestoreResult.key` of the last restore whose outcome was shown.
+    var acknowledgedRestore: String?
 }
 
 /// The one thing the app puts in front of the person about updates when it
@@ -224,17 +242,22 @@ struct UpdateNoticeMemory: Equatable {
 enum UpdateNotice: Equatable, Identifiable {
     /// Nobody answered "automatic or ask first" yet.
     case question
+    /// `release` is the number the board is answered with (approval, reminder).
     case available(release: String, notes: String, security: Bool)
-    case installed(release: String, notes: String)
-    /// `backOn`: the release the board runs again (`installed.release`).
-    case failed(release: String, backOn: String)
+    /// `label`: what the owner sees the release called (`UpdateResult.label`).
+    case installed(label: String, notes: String)
+    /// `backOn`: the label of the release the board runs again (`installed.label`).
+    case failed(label: String, backOn: String)
+    /// How the last restore of a backup ended.
+    case restore(RestoreResult)
 
     var id: String {
         switch self {
         case .question: "question"
         case let .available(release, _, _): "available-" + release
-        case let .installed(release, _): "installed-" + release
-        case let .failed(release, _): "failed-" + release
+        case let .installed(label, _): "installed-" + label
+        case let .failed(label, _): "failed-" + label
+        case let .restore(result): "restore-" + result.key
         }
     }
 
@@ -242,8 +265,9 @@ enum UpdateNotice: Equatable, Identifiable {
         switch self {
         case .question: "Oceano updates"
         case .available: "Update available"
-        case let .installed(release, _): updatedTo(release)
+        case let .installed(label, _): updatedTo(label)
         case .failed: "Update didn't work"
+        case let .restore(result): result.outcome == .restored ? "Backup restored" : "Restore didn't work"
         }
     }
 
@@ -252,13 +276,17 @@ enum UpdateNotice: Equatable, Identifiable {
         switch self {
         case .question: ""
         case let .available(_, notes, _), let .installed(_, notes): notes
-        case let .failed(release, backOn): didNotWork(release, backOn: backOn)
+        case let .failed(label, backOn): didNotWork(label, backOn: backOn)
+        case let .restore(result):
+            result.outcome == .restored
+                ? "Oceano has the data and settings of the backup again."
+                : "The restore didn't work; Oceano is back as it was."
         }
     }
 
     /// The question first: until it has an answer the board does nothing else.
-    /// Then how the last install ended, once per install, then a release the board
-    /// asks about (`ask_user`).
+    /// Then how the last restore ended and how the last install ended, once each,
+    /// then a release the board asks about (`ask_user`).
     /// `questionDeferred`: the question was put away during this connection.
     /// `remindingRelease`: a reminder for that release is on its way to the board
     /// (the notice was swiped away), so its notice stays closed until the board answers.
@@ -271,10 +299,13 @@ enum UpdateNotice: Equatable, Identifiable {
         if status.preference == .unset {
             return questionDeferred ? nil : .question
         }
+        if let restore = status.lastRestore, restore.outcome != .unknown, restore.key != seen.acknowledgedRestore {
+            return .restore(restore)
+        }
         if let result = status.lastResult, result.key != seen.acknowledgedResult {
             switch result.outcome {
-            case .installed: return .installed(release: result.release, notes: result.notes)
-            case .rolledBack, .failed: return .failed(release: result.release, backOn: status.installed.release)
+            case .installed: return .installed(label: result.label, notes: result.notes)
+            case .rolledBack, .failed: return .failed(label: result.label, backOn: status.installed.label)
             case .unknown: break
             }
         }
@@ -302,6 +333,10 @@ struct TimeZoneSend: Hashable {
         return tried.contains(send) ? nil : send
     }
 }
+
+/// What the owner sees a release called: its name from the tag it was built at
+/// (1.0), or its number for a release without one.
+func releaseLabel(_ release: String, name: String?) -> String { name?.nonEmpty ?? release }
 
 /// "Updated to <release>": Settings' status line and the one-time notice say the same.
 private func updatedTo(_ release: String) -> String { "Updated to \(release)" }

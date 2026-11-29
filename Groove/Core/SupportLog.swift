@@ -20,18 +20,7 @@ enum SupportLogError: LocalizedError {
 /// returns the file, for the share sheet: the person sends it where they
 /// choose. Only the latest log is kept.
 func downloadSupportLog(_ service: CatalogService) async throws -> URL {
-    let log = try await service.supportLog()
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(supportLogDirectory, isDirectory: true)
-    do {
-        try? FileManager.default.removeItem(at: dir)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appendingPathComponent(log.name ?? supportLogFallbackName)
-        try log.data.write(to: file)
-        return file
-    } catch {
-        throw SupportLogError.onPhone
-    }
+    try await service.supportLog(
+        into: FileManager.default.temporaryDirectory.appendingPathComponent("support-log", isDirectory: true)
+    )
 }
-
-private let supportLogDirectory = "support-log"
-private let supportLogFallbackName = "oceano.log.gz"

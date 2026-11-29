@@ -215,20 +215,57 @@ struct APIClient {
         }
     }
 
-    /// GETs a file: its bytes and the name the server gives it. Asked for once: the
-    /// one file is the support log, which the board builds again for each request,
-    /// and Share Logs has a Retry.
-    func download(_ path: String) async throws -> DownloadedFile {
+    /// GETs a file into `directory`, under the name the server gives it (`fallbackName`
+    /// when none), and returns it. The bytes go to disk as they arrive, never into
+    /// memory: a backup is tens of MB. `directory` is emptied first, so only the latest
+    /// file of its kind is kept. Asked for once: the board builds each file again for
+    /// each request (the support log, a backup's snapshots), and both have a Retry.
+    /// `timeout` is how long the board may go without sending a byte.
+    func download(_ path: String, into directory: URL, fallbackName: String, timeout: TimeInterval) async throws -> URL {
         var req = URLRequest(url: try makeURL(path))
         req.httpMethod = "GET"
-        req.timeoutInterval = Self.downloadTimeout
-        let (data, response) = try await executeResponse(req, maxAttempts: 1)
-        return DownloadedFile(name: attachmentName(response.value(forHTTPHeaderField: "Content-Disposition")), data: data)
+        req.timeoutInterval = timeout
+        let temp: URL
+        let response: URLResponse
+        do {
+            (temp, response) = try await session.download(for: req)
+        } catch {
+            throw Self.transportError(error)
+        }
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let http = try Self.validated(response, body: (try? Data(contentsOf: temp)) ?? Data())
+        let name = attachmentName(http.value(forHTTPHeaderField: "Content-Disposition")) ?? fallbackName
+        do {
+            let files = FileManager.default
+            try? files.removeItem(at: directory)
+            try files.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appendingPathComponent(name)
+            try files.moveItem(at: temp, to: file)
+            return file
+        } catch {
+            throw LocalFileError()
+        }
     }
 
-    /// Chosen: the support log is the slowest answer, bounded by groove-catalog's
-    /// 30 s write timeout; 10 s more for the LAN.
-    private static let downloadTimeout: TimeInterval = 40
+    /// POSTs `file` as the request body, read from disk as it is sent, and returns the
+    /// answer's body. Sent once, as every write. `timeout` is how long the board may go
+    /// without answering a byte.
+    func upload(_ path: String, file: URL, contentType: String, timeout: TimeInterval) async throws -> Data {
+        var req = URLRequest(url: try makeURL(path))
+        req.httpMethod = "POST"
+        req.timeoutInterval = timeout
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.upload(for: req, fromFile: file)
+        } catch {
+            throw Self.transportError(error)
+        }
+        _ = try Self.validated(response, body: data)
+        return data
+    }
 
     // MARK: - Core
 
@@ -284,35 +321,17 @@ struct APIClient {
     /// real answer from the server, not a transient failure, and is never
     /// retried either way.
     private func execute(_ req: URLRequest) async throws -> Data {
-        try await executeResponse(req).data
-    }
-
-    /// `execute`, keeping the response for its headers.
-    private func executeResponse(
-        _ req: URLRequest,
-        maxAttempts: Int? = nil
-    ) async throws -> (data: Data, response: HTTPURLResponse) {
-        let maxAttempts = maxAttempts ?? (req.httpMethod == "GET" ? 3 : 1)
+        let maxAttempts = req.httpMethod == "GET" ? 3 : 1
         var lastTransportError = APIError.transport("Unknown transport error.")
         for attempt in 1...maxAttempts {
             do {
                 let (data, response) = try await session.data(for: req)
-                guard let http = response as? HTTPURLResponse else {
-                    throw APIError.transport("Malformed server response.")
-                }
-                guard (200..<300).contains(http.statusCode) else {
-                    let text = String(data: data, encoding: .utf8) ?? ""
-                    throw APIError.http(status: http.statusCode, body: text.trimmingCharacters(in: .whitespacesAndNewlines))
-                }
-                return (data, http)
+                _ = try Self.validated(response, body: data)
+                return data
             } catch let error as APIError {
                 throw error
             } catch {
-                if let urlError = error as? URLError, APIError.unansweredCodes.contains(urlError.code) {
-                    lastTransportError = .unanswered
-                } else {
-                    lastTransportError = .transport(error.localizedDescription)
-                }
+                lastTransportError = Self.transportError(error)
                 if attempt < maxAttempts {
                     try? await Task.sleep(for: .milliseconds(500 * attempt))
                 }
@@ -320,13 +339,33 @@ struct APIClient {
         }
         throw lastTransportError
     }
+
+    /// The HTTP response, or the server's refusal: a non-2xx answer, with its body.
+    /// `body` is read only for a refusal: a downloaded file is never read into memory.
+    static func validated(_ response: URLResponse, body: @autoclosure () -> Data) throws -> HTTPURLResponse {
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.transport("Malformed server response.")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let text = String(data: body(), encoding: .utf8) ?? ""
+            throw APIError.http(status: http.statusCode, body: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return http
+    }
+
+    /// A request that got no answer, as the person reads it.
+    private static func transportError(_ error: Error) -> APIError {
+        if let error = error as? APIError { return error }
+        if let urlError = error as? URLError, APIError.unansweredCodes.contains(urlError.code) {
+            return .unanswered
+        }
+        return .transport(error.localizedDescription)
+    }
 }
 
-/// A file the server sent: its bytes and the name it gave it, nil when none or not a plain one.
-struct DownloadedFile {
-    let name: String?
-    let data: Data
-}
+/// A downloaded file the phone couldn't keep: the board answered, the phone's storage
+/// failed. Each caller says it in its own words.
+struct LocalFileError: Error {}
 
 /// The file name of a `Content-Disposition: attachment; filename=...` header, quoted or not.
 /// Only a plain name (a letter or digit, then letters, digits, `.`, `_`, `-`) is kept: it

@@ -15,6 +15,7 @@ struct DeviceView: View {
     @State private var pendingPower: PowerAction?
     @State private var isSendingPower = false
     @State private var powerStatus: String?
+    @State private var backup = BackupModel()
 
     var body: some View {
         Form {
@@ -36,6 +37,8 @@ struct DeviceView: View {
                 Text("How Oceano hears your amplifier: REC OUT or a line out, and its level.")
                     .foregroundStyle(Brand.muted)
             }
+
+            BackupSection(model: backup)
 
             Section("Network") {
                 Button {
@@ -87,6 +90,14 @@ struct DeviceView: View {
         .navigationTitle(settings.deviceName.nonEmpty ?? "Oceano")
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadAudioInputStatus() }
+        .task {
+            backup.configure(settings, messages: messages)
+            await backup.load()
+        }
+        // A restore replaced the board's data: its last backup is the restored one's.
+        .onChange(of: updates.isRestoring) { _, restoring in
+            if !restoring { Task { await backup.load() } }
+        }
         .confirmationDialog(
             pendingPower?.title ?? "",
             isPresented: Binding(

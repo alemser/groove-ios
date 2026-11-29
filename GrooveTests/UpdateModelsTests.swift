@@ -4,7 +4,9 @@ import XCTest
 /// The board-update status as groove-catalog forwards it from groove-updater
 /// (`docs/contracts.md` there), and what the app shows for it.
 final class UpdateModelsTests: XCTestCase {
-    /// The status example of groove-updater's `docs/contracts.md`, verbatim.
+    /// The status example of groove-updater's `docs/contracts.md`, without the
+    /// release names: as a board that installed only unnamed releases answers.
+    /// `namedExample` below is the example verbatim.
     private let contractExample = """
     {
       "preference": "ask_first",
@@ -36,6 +38,81 @@ final class UpdateModelsTests: XCTestCase {
     }
     """
 
+    /// The status example of groove-updater's `docs/contracts.md`, verbatim: releases
+    /// built at a tag carry its name.
+    private let namedExample = """
+    {
+      "preference": "ask_first",
+      "time_zone": "Europe/Berlin",
+      "phase": "idle",
+      "waiting_for": "",
+      "installed": {
+        "release": "2026.12.1",
+        "name": "1.0",
+        "components": [{"name": "groove-catalog", "version": "a1b2c3d"}]
+      },
+      "available": {
+        "release": "2026.12.2",
+        "name": "1.1",
+        "published_at": "2026-12-14T10:00:00Z",
+        "notes": "Fixes the screen staying dim after Bluetooth pauses.",
+        "security": false,
+        "components": ["groove-display"]
+      },
+      "approved_release": "",
+      "awaiting_approval": true,
+      "ask_user": true,
+      "last_check": {"at": "2026-12-14T11:02:00Z", "error": ""},
+      "last_result": {
+        "release": "2026.12.1",
+        "name": "1.0",
+        "outcome": "installed",
+        "at": "2026-12-01T02:14:00Z",
+        "notes": "…",
+        "error": ""
+      }
+    }
+    """
+
+    /// The owner sees a release by its name, never its number, wherever the app
+    /// names one; the number still answers the board.
+    func testShowsTheReleaseName() throws {
+        var s = try decode(namedExample)
+        XCTAssertEqual(s.installedLabel, "1.0")
+        XCTAssertEqual(s.statusLine(seen: nothingSeen), "Available: 1.1")
+        XCTAssertEqual(s.available?.notesTitle, "What's new in 1.1")
+        XCTAssertEqual(
+            UpdateNotice.next(for: s, seen: UpdateNoticeMemory(acknowledgedResult: s.lastResult?.key), questionDeferred: false),
+            .available(release: "2026.12.2", notes: "Fixes the screen staying dim after Bluetooth pauses.", security: false)
+        )
+        XCTAssertEqual(UpdateNotice.next(for: s, seen: nothingSeen, questionDeferred: false)?.title, "Updated to 1.0")
+
+        s.available = nil
+        XCTAssertEqual(s.statusLine(seen: nothingSeen), "Updated to 1.0")
+        s.lastResult?.outcome = .rolledBack
+        s.lastResult?.release = "2026.12.2"
+        s.lastResult?.name = "1.1"
+        // groove-updater keeps the running release's name across a rollback.
+        XCTAssertEqual(s.statusLine(seen: nothingSeen), "The update to 1.1 did not work; Oceano is back on 1.0")
+    }
+
+    /// A board written from an image of 1.0 has installed nothing yet: its
+    /// running release is named all the same (groove-updater reads the name
+    /// the image recorded), with no last result.
+    func testAnImageBoardShowsItsReleaseName() throws {
+        var s = try decode(namedExample)
+        s.lastResult = nil
+        s.available = nil
+        XCTAssertEqual(s.installedLabel, "1.0")
+        XCTAssertEqual(s.statusLine(seen: nothingSeen), "Up to date")
+        XCTAssertNil(UpdateNotice.next(for: s, seen: nothingSeen, questionDeferred: false))
+    }
+
+    /// A release without a name is titled by its number.
+    func testNotesTitleFallsBackToTheNumber() {
+        XCTAssertEqual(available.notesTitle, "What's new in 2026.12.2")
+    }
+
     private func decode(_ json: String) throws -> UpdateStatus {
         try APIClient.decoder.decode(UpdateStatus.self, from: Data(json.utf8))
     }
@@ -47,10 +124,10 @@ final class UpdateModelsTests: XCTestCase {
         return s
     }
 
-    private let available = UpdateStatus.AvailableRelease(release: "2026.12.2", notes: "Fixes the dim screen.", security: true)
+    private let available = UpdateStatus.AvailableRelease(release: "2026.12.2", name: nil, notes: "Fixes the dim screen.", security: true)
 
     private func result(_ outcome: UpdateOutcome, release: String = "2026.12.2") -> UpdateStatus.UpdateResult {
-        UpdateStatus.UpdateResult(release: release, outcome: outcome, at: "2026-12-15T02:00:00Z", notes: "Notes.")
+        UpdateStatus.UpdateResult(release: release, name: nil, outcome: outcome, at: "2026-12-15T02:00:00Z", notes: "Notes.")
     }
 
     // MARK: Decoding
@@ -179,7 +256,7 @@ final class UpdateModelsTests: XCTestCase {
             }, "The update to 2026.12.2 did not work; Oceano is back on the version it had"),
             ("rolled back, a newer release on offer", { s in
                 s.phase = .idle; s.approvedRelease = ""; s.lastResult = self.result(.rolledBack)
-                s.available = UpdateStatus.AvailableRelease(release: "2026.12.3", notes: "", security: false)
+                s.available = UpdateStatus.AvailableRelease(release: "2026.12.3", name: nil, notes: "", security: false)
             }, "Available: 2026.12.3"),
             ("never installed", { s in
                 s.phase = .idle; s.approvedRelease = ""; s.available = nil; s.lastResult = nil
@@ -327,9 +404,9 @@ final class UpdateModelsTests: XCTestCase {
         }
         XCTAssertEqual(
             UpdateNotice.next(for: installed, seen: nothingSeen, questionDeferred: false),
-            .installed(release: "2026.12.2", notes: "Notes.")
+            .installed(label: "2026.12.2", notes: "Notes.")
         )
-        XCTAssertEqual(UpdateNotice.installed(release: "2026.12.2", notes: "").title, "Updated to 2026.12.2")
+        XCTAssertEqual(UpdateNotice.installed(label: "2026.12.2", notes: "").title, "Updated to 2026.12.2")
         XCTAssertNil(UpdateNotice.next(
             for: installed, seen: UpdateNoticeMemory(acknowledgedResult: installed.lastResult?.key), questionDeferred: false
         ))
@@ -339,7 +416,7 @@ final class UpdateModelsTests: XCTestCase {
                 s.available = nil; s.approvedRelease = ""; s.lastResult = self.result(outcome)
             }
             let notice = UpdateNotice.next(for: failed, seen: nothingSeen, questionDeferred: false)
-            XCTAssertEqual(notice, .failed(release: "2026.12.2", backOn: "2026.12.1"))
+            XCTAssertEqual(notice, .failed(label: "2026.12.2", backOn: "2026.12.1"))
             XCTAssertEqual(notice?.message, rolledBackLine, "the notice and Settings say the same")
         }
     }
