@@ -5,7 +5,6 @@ import Observation
 @Observable
 final class RecognitionProvidersModel {
     var state: RecognitionProvidersState?
-    var usage: ProviderUsageRollup?
     var phase: Phase = .loading
 
     enum Phase: Equatable { case loading, loaded, error(String) }
@@ -32,7 +31,6 @@ final class RecognitionProvidersModel {
                 phase = .error(error.localizedForDisplay)
             }
         }
-        usage = try? await CatalogService(settings: settings).recognitionObservability()
     }
 
     func setEnabled(id: String, enabled: Bool) async {

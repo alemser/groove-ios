@@ -866,12 +866,6 @@ struct CatalogService {
         try await api.get("/identity/recognition/providers")
     }
 
-    /// Per-provider call/match/error telemetry plus local-index hit-rate KPIs —
-    /// the web providers page's "Local index & warm map" usage panel.
-    func recognitionObservability(days: Int = 30) async throws -> ProviderUsageRollup {
-        try await api.get("/identity/observability/providers", query: [.init(name: "days", value: String(days))])
-    }
-
     @discardableResult
     func setRecognitionProviderEnabled(id: String, enabled: Bool) async throws -> RecognitionProvidersState {
         try await api.patch("/identity/recognition/providers/\(id)", body: ProviderEnabledRequest(enabled: enabled))
