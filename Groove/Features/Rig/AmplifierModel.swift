@@ -58,7 +58,7 @@ final class AmplifierModel {
     private var volumeChain: Task<Void, Never>?
 
     var amplifier: RigAmplifierStatus? { snapshot?.amplifier }
-    var amplifierTarget: RigTargetStatus? { snapshot?.targets.first { $0.id == "amplifier" } }
+    var amplifierTarget: RigTargetStatus? { snapshot?.targets.first { $0.id == rigAmplifierTarget } }
     var visibleInputs: [RigInputStatus] { (amplifier?.inputs ?? []).filter(\.visible) }
 
     func isLearned(_ action: String) -> Bool {

@@ -35,12 +35,12 @@ final class RemoteControlModel {
     /// The amplifier is a DeviceLink device: its inputs come from the device,
     /// never added, renamed or removed here.
     var amplifierFromDeviceLink: Bool {
-        equipment.first { $0.id == "amplifier" }?.devicelink != nil
+        equipment.amplifier?.devicelink != nil
     }
 
     /// The equipment plugged into `inputId`, on the active amplifier.
     func equipment(on inputId: String) -> [RigEquipmentItem] {
-        equipment.filter { $0.id != "amplifier" && ($0.inputIds ?? []).contains(inputId) }
+        equipment.others.filter { ($0.inputIds ?? []).contains(inputId) }
     }
 
     func configure(_ settings: AppSettings, messages: MessageCenter) {
@@ -104,7 +104,7 @@ final class RemoteControlModel {
     /// Adds an input; groove-rig names its id from the label.
     @discardableResult
     func addInput(label: String) async -> Bool {
-        await saveInputs { $0.append(RigInputConfig(id: "", label: label, visible: true, recognitionPolicy: .library)) }
+        await saveInputs { $0.append(RigInputConfig(id: "", label: label, visible: true, recognitionPolicy: RigRecognitionPolicy.library.rawValue)) }
     }
 
     @discardableResult
@@ -152,7 +152,12 @@ struct RemoteControlView: View {
                     .foregroundStyle(Brand.muted)
             }
 
-            if model.enabled == true {
+            if model.enabled == true, !setup.known {
+                Section {
+                    Text("The rig's state couldn't be read.").foregroundStyle(Brand.muted)
+                }
+            }
+            if model.enabled == true, setup.known {
                 if !setup.isComplete {
                     setupSection
                 }
@@ -301,13 +306,13 @@ struct RemoteControlView: View {
     }
 
     private var equipmentSubtitle: String {
-        let count = model.equipment.filter { $0.id != "amplifier" }.count
+        let count = model.equipment.others.count
         return count == 0 ? "None yet" : "\(count) device\(count == 1 ? "" : "s")"
     }
 
     private func inputRow(_ input: RigInputConfig) -> some View {
         let wired = model.equipment(on: input.id).map(\.label)
-        let policy = (input.recognitionPolicy ?? .library).title
+        let policy = input.policy.title
         let parts = (input.visible ? [] : ["Hidden"]) + wired + [policy]
         return IconRow(
             title: input.label,
@@ -366,8 +371,8 @@ struct InputDetailView: View {
 
                 Section {
                     Picker("What Oceano Does", selection: Binding(
-                        get: { input.recognitionPolicy ?? .library },
-                        set: { policy in Task { await model.updateInput(id: inputId) { $0.recognitionPolicy = policy } } }
+                        get: { input.policy },
+                        set: { policy in Task { await model.updateInput(id: inputId) { $0 = $0.choosing(policy) } } }
                     )) {
                         ForEach(RigRecognitionPolicy.allCases) { policy in
                             VStack(alignment: .leading, spacing: 2) {
@@ -382,7 +387,7 @@ struct InputDetailView: View {
                 } header: {
                     Text("What Oceano Does")
                 } footer: {
-                    Text("Applies while the amplifier is on this input. With Use Input to Detect Format off (Amplifier › Configuration), the input may be out of date, so Oceano saves everything.")
+                    Text("Applies while the amplifier is on this input, as Oceano last switched it. Your amplifier doesn't tell Oceano when its selector is turned by hand: if you change the input on the amplifier, tell Oceano with Resync with physical input in the remote, or a record may not be recognised. With Use Input to Detect Format off (Amplifier › Configuration), Oceano saves everything.")
                         .foregroundStyle(Brand.muted)
                 }
 

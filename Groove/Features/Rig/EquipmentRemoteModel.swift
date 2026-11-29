@@ -141,11 +141,11 @@ final class EquipmentRemoteModel {
 
     /// The amplifier is registered as a target like any other, but it already
     /// has its own screen — listing it again here would just be confusing.
-    var otherEquipment: [RigEquipmentItem] { equipment.filter { $0.id != "amplifier" } }
+    var otherEquipment: [RigEquipmentItem] { equipment.others }
 
     /// The amplifier's own entry — same target, same command-teaching flow,
     /// surfaced from Amplifier → Configuration instead of the Equipment list.
-    var amplifierEquipment: RigEquipmentItem? { equipment.first { $0.id == "amplifier" } }
+    var amplifierEquipment: RigEquipmentItem? { equipment.amplifier }
 
     func configure(_ settings: AppSettings, messages: MessageCenter) {
         if self.settings == nil {

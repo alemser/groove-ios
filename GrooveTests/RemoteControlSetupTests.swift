@@ -41,6 +41,27 @@ final class RemoteControlSetupTests: XCTestCase {
         try APIClient.decoder.decode(RigSnapshot.self, from: Data(json.utf8))
     }
 
+    /// A /rig/status that couldn't be read says nothing about the bridge: a configured
+    /// board must not read "Needs an IR bridge" (review, 2026-11-29).
+    func testAnUnreadStatusClaimsNoMissingBridge() {
+        let setup = RemoteControlSetup(enabled: true, snapshot: nil, deviceLinkAvailable: false)
+        XCTAssertEqual(setup.statusText, "Unavailable")
+    }
+
+    /// Writing one input back sends every input as it was stored: "auto" stays "auto" and a
+    /// value a newer rig adds is never replaced (review, 2026-11-29).
+    func testAnUntouchedPolicyGoesBackAsStored() throws {
+        let json = """
+        {"inputs": [{"id": "cd", "label": "CD", "visible": true, "recognition_policy": "auto"},
+                    {"id": "fm", "label": "FM", "visible": true, "recognition_policy": "future_mode"}]}
+        """
+        let config = try APIClient.decoder.decode(RigAmplifierConfig.self, from: Data(json.utf8))
+        let sent = String(decoding: try JSONEncoder().encode(RigAmplifierConfig(inputs: config.inputs)), as: UTF8.self)
+        XCTAssertTrue(sent.contains("\"auto\""), sent)
+        XCTAssertTrue(sent.contains("\"future_mode\""), sent)
+        XCTAssertFalse(sent.contains("\"library\""), sent)
+    }
+
     func testSwitchOffReadsOff() throws {
         let setup = RemoteControlSetup(enabled: false, snapshot: try snapshot(devBoard), deviceLinkAvailable: true)
         XCTAssertEqual(setup.statusText, "Off")
@@ -89,7 +110,7 @@ final class RemoteControlSetupTests: XCTestCase {
                     {"id": "aux1", "label": "AUX 1", "visible": true}]}
         """
         let config = try APIClient.decoder.decode(RigAmplifierConfig.self, from: Data(json.utf8))
-        XCTAssertEqual(config.inputs?.map(\.recognitionPolicy), [.library, .displayOnly, .off, nil])
+        XCTAssertEqual(config.inputs?.map(\.policy), [.library, .displayOnly, .off, .library])
 
         let sent = try JSONEncoder().encode(RigAmplifierConfig(inputs: [config.inputs![1]]))
         XCTAssertTrue(String(decoding: sent, as: UTF8.self).contains("\"display_only\""))

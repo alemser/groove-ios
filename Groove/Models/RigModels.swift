@@ -210,7 +210,7 @@ struct RigSnapshot: Decodable {
     /// The amplifier's remote buttons and how many of them work: taught,
     /// or shipped with its profile.
     var amplifierButtons: (learned: Int, total: Int) {
-        let actions = targets.first { $0.id == "amplifier" }?.actions.values.map(\.learned) ?? []
+        let actions = targets.first { $0.id == rigAmplifierTarget }?.actions.values.map(\.learned) ?? []
         return (actions.filter { $0 }.count, actions.count)
     }
 }
@@ -234,6 +234,10 @@ struct RigDeviceLinkSwitch: Decodable {
 /// their own bridges without one.
 struct RemoteControlSetup: Equatable {
     var enabled: Bool
+    /// The rig's state was read (`/rig/status`). Unread, nothing below says
+    /// anything: the screen shows no step and the row reads "Unavailable",
+    /// never a missing bridge.
+    var known: Bool
     var bridgePaired: Bool
     var deviceLinkAvailable: Bool
     var hasAmplifier: Bool
@@ -248,6 +252,7 @@ struct RemoteControlSetup: Equatable {
 
     init(enabled: Bool, snapshot: RigSnapshot?, deviceLinkAvailable: Bool) {
         self.enabled = enabled
+        known = snapshot != nil
         bridgePaired = snapshot?.irBridgePaired ?? false
         self.deviceLinkAvailable = deviceLinkAvailable
         // With the switch on, groove-rig reports an amplifier only once one is set up.
@@ -281,6 +286,7 @@ struct RemoteControlSetup: Equatable {
     /// One line for the Hi-Fi row.
     var statusText: String {
         guard enabled else { return "Off" }
+        guard known else { return "Unavailable" }
         if !isDone(.bridge) { return "Needs an IR bridge" }
         if !isDone(.amplifier) { return "Choose your amplifier" }
         if !isDone(.teach) { return "\(learnedButtons) of \(totalButtons) buttons taught" }
@@ -402,6 +408,16 @@ struct RigRulePatchRequest: Encodable {
 }
 
 // MARK: - Rig equipment (IR-controlled devices other than the amplifier)
+
+/// The amplifier's target id.
+let rigAmplifierTarget = "amplifier"
+
+extension Array where Element == RigEquipmentItem {
+    /// The amplifier's own entry among the equipment.
+    var amplifier: RigEquipmentItem? { first { $0.id == rigAmplifierTarget } }
+    /// Every piece of equipment but the amplifier, which has its own screen.
+    var others: [RigEquipmentItem] { filter { $0.id != rigAmplifierTarget } }
+}
 
 struct RigEquipmentItem: Decodable, Identifiable, Hashable {
     var id: String
@@ -620,19 +636,32 @@ struct RigInputConfig: Codable, Identifiable, Hashable {
     var id: String
     var label: String
     var visible: Bool
-    var recognitionPolicy: RigRecognitionPolicy?
+    /// The stored value, kept as it is so an input the owner didn't touch goes back
+    /// unchanged: "auto" (the default), a value a newer rig adds, or none. Read it as
+    /// `policy`; set it with `choosing(_:)`.
+    var recognitionPolicy: String?
+
+    var policy: RigRecognitionPolicy { RigRecognitionPolicy(stored: recognitionPolicy) }
+
+    /// This input with `policy` chosen by the owner.
+    func choosing(_ policy: RigRecognitionPolicy) -> RigInputConfig {
+        var input = self
+        input.recognitionPolicy = policy.rawValue
+        return input
+    }
 }
 
 /// What Oceano does with what plays on an input: groove-rig stores it,
 /// groove-identity applies it while the amplifier is on that input. The wire
-/// also carries "auto" (the default, and older setups), which
-/// groove-identity treats as library, so it reads as `.library` here.
-enum RigRecognitionPolicy: String, CaseIterable, Identifiable, Hashable, Encodable, UnknownTolerantDecodable {
+/// also carries "auto" (the default, and older setups), which groove-identity
+/// treats as library, and may carry a value a newer rig adds: both read as
+/// `.library` and are written back as stored (`RigInputConfig`).
+enum RigRecognitionPolicy: String, CaseIterable, Identifiable, Hashable {
     case library
     case displayOnly = "display_only"
     case off
 
-    static var unknown: Self { .library }
+    init(stored: String?) { self = stored.flatMap(RigRecognitionPolicy.init(rawValue:)) ?? .library }
 
     var id: Self { self }
 
