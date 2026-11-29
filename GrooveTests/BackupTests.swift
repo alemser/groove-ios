@@ -179,21 +179,21 @@ final class BackupTests: XCTestCase {
     ].joined())!
 
     func testABoardBackupSaysWhoseAndWhen() throws {
-        let info = try XCTUnwrap(BackupInfo.read(prefix: boardBackupPrefix))
+        let info = try XCTUnwrap(BackupInfo.decode(prefix: boardBackupPrefix))
         XCTAssertEqual(info, BackupInfo(format: 1, createdAt: "2026-11-29T20:59:36Z", hostname: "oceano-0003", release: "", catalogSchema: 16))
     }
 
     /// A file that isn't a backup is refused on the phone, before anything is sent.
     func testAFileThatIsNotABackupHasNoInfo() {
-        XCTAssertNil(BackupInfo.read(prefix: Data("not a backup".utf8)))
-        XCTAssertNil(BackupInfo.read(prefix: archive), "gzip that doesn't hold backup.json first")
-        XCTAssertNil(BackupInfo.read(prefix: Data()))
+        XCTAssertNil(BackupInfo.decode(prefix: Data("not a backup".utf8)))
+        XCTAssertNil(BackupInfo.decode(prefix: archive), "gzip that doesn't hold backup.json first")
+        XCTAssertNil(BackupInfo.decode(prefix: Data()))
     }
 
     /// The connected board is known by the name it was found by: its hostname, with the
     /// "-2" a name clash adds; a board entered by its address can't be told apart.
     func testABackupOfAnotherBoardIsTold() throws {
-        let info = try XCTUnwrap(BackupInfo.read(prefix: boardBackupPrefix))
+        let info = try XCTUnwrap(BackupInfo.decode(prefix: boardBackupPrefix))
         for same in ["oceano-0003", "OCEANO-0003", "oceano-0003-2", ""] {
             XCTAssertFalse(info.isFromAnotherBoard(connectedName: same), same)
         }

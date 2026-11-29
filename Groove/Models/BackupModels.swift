@@ -13,13 +13,14 @@ struct BackupInfo: Decodable, Equatable {
     var release: String
     var catalogSchema: Int
 
-    /// How many bytes from the start of a file `read(prefix:)` needs: `backup.json` is
+    /// How many bytes from the start of a file `inventory(prefix:)` needs: `backup.json` is
     /// the first entry, a few hundred bytes compressed.
     static let prefixLength = 64 * 1024
 
-    /// The `backup.json` at the start of a backup file (a gzip'd tar whose first entry
-    /// it is), from the file's first bytes; nil for a file that isn't an Oceano backup.
-    static func read(prefix: Data) -> BackupInfo? {
+    /// The `backup.json` bytes at the start of a backup file (a gzip'd tar whose first
+    /// entry it is), from the file's first bytes; nil for a file that isn't an Oceano
+    /// backup. Android reads the same (`backupInventory`).
+    static func inventory(prefix: Data) -> Data? {
         let bytes = [UInt8](prefix)
         guard let start = gzipPayloadStart(bytes) else { return nil }
         let tar = inflateRaw(Data(bytes[start...]), limit: tarBlock + maxInventory)
@@ -28,9 +29,7 @@ struct BackupInfo: Decodable, Equatable {
               let size = Int(tarString(tar[124..<136]).trimmingCharacters(in: .whitespaces), radix: 8),
               size <= maxInventory, tar.count >= tarBlock + size
         else { return nil }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(BackupInfo.self, from: tar[tarBlock..<(tarBlock + size)])
+        return Data(tar[tarBlock..<(tarBlock + size)])
     }
 
     /// The backup was made on another board than the one connected, by the name it was

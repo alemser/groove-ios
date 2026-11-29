@@ -163,7 +163,7 @@ final class BackupModel {
         defer { if scoped { file.stopAccessingSecurityScopedResource() } }
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
-        return (try? handle.read(upToCount: BackupInfo.prefixLength)).flatMap(BackupInfo.read(prefix:))
+        return (try? handle.read(upToCount: BackupInfo.prefixLength)).flatMap(BackupInfo.decode(prefix:))
     }
 
     /// Sends `file` to the board, which restores it and restarts; `updates` then reads
@@ -182,5 +182,13 @@ final class BackupModel {
         } catch {
             messages.error(error)
         }
+    }
+}
+
+extension BackupInfo {
+    /// What a backup file says of itself, from its first bytes, decoded as every board
+    /// answer is; nil for a file that isn't an Oceano backup.
+    static func decode(prefix: Data) -> BackupInfo? {
+        inventory(prefix: prefix).flatMap { try? APIClient.decoder.decode(BackupInfo.self, from: $0) }
     }
 }
