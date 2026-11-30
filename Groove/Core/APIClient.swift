@@ -119,10 +119,10 @@ struct APIClient {
     /// Chosen: same bounds as the Android client, generous for a LAN.
     static let requestTimeout: TimeInterval = 20
 
-    /// Derived: groove-catalog bounds a provider search at 30 s (`searchCtx` in
-    /// `internal/api/enrich_service.go`), plus 10 s for the LAN and the candidate
-    /// writes, so the phone never gives up on a search the board is still
-    /// finishing. Same value in Android.
+    /// Derived: groove-catalog answers within its write timeout, 30 s
+    /// (`httpWriteTimeout` in `internal/api/server.go`; a job's provider search
+    /// is sized below it), plus 10 s for the LAN, so the phone never gives up
+    /// on a search the board is still finishing. Same value in Android.
     static let providerSearchTimeout: TimeInterval = 40
 
     private static let encoder: JSONEncoder = {
