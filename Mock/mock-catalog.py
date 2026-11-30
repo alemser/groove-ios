@@ -14,6 +14,10 @@ MOCK_EDITION_QUESTION=1 opens a "which pressing is playing?" question on
 /status, offering two of the library's releases (rel-0 and rel-3); choosing or
 dismissing closes it.
 
+PUT /identity/album-programme/next-record ("Play Next") arms the release as the
+next record and /status carries next_record until DELETE; with a record
+playing (no IDLE=1) it answers 409, as groove-identity does.
+
 RIG_URL=http://127.0.0.1:7099 sends /rig/* (but /rig/capture/*) to a groove-rig
 running there instead of the canned rig answers, as groove-catalog does: a
 local groove-rig with a fake DeviceLink bridge shows the DeviceLink screens.
@@ -60,6 +64,8 @@ import json, os, struct, zlib, http.server, socketserver, re
 from urllib.parse import urlparse, parse_qs
 
 EDITION_QUESTION_OPEN = os.environ.get("MOCK_EDITION_QUESTION") == "1"
+# The record the owner said goes on next (groove-identity next_record), or None.
+NEXT_RECORD = None
 RIG_URL = os.environ.get("RIG_URL", "").rstrip("/")
 WARM_UP = float(os.environ.get("WARM_UP", "0"))
 SETUP = os.environ.get("SETUP", "")
@@ -518,6 +524,8 @@ class H(http.server.BaseHTTPRequestHandler):
                 del status["enricher_chain"]  # groove-catalog omits it when empty
             if EDITION_QUESTION_OPEN:
                 status["edition_question"] = edition_question()
+            if NEXT_RECORD:
+                status["next_record"] = NEXT_RECORD
             return self._json(status)
         if path=="/catalog/plays":
             return self._json({"items":[play(i) for i in range(24)],"page":1,"limit":50,"total":24,"total_pages":1})
@@ -662,7 +670,20 @@ class H(http.server.BaseHTTPRequestHandler):
                 "capture_gain_max_step":28,"capture_gain_db":g["db"],"capture_gain_control":"Mic"})
         if self.path.startswith("/identity/recognition/providers"):
             return self._json(recognition_providers())
+        if self.path=="/identity/album-programme/next-record":
+            return self._arm_next_record(self._body())
         self._json({"ok":True})
+    def _arm_next_record(self, body):
+        global NEXT_RECORD
+        if os.environ.get("IDLE") != "1":
+            return self._json({"error":"A record is playing. Say which record goes on next once it has stopped."},409)
+        i=int(str(body.get("release_id","rel-0")).replace("rel-","") or 0)
+        r=release(i); ordinal=int(body.get("ordinal",1))
+        NEXT_RECORD={"source":body.get("source"),"release_id":body.get("release_id"),"ordinal":ordinal,
+            "armed_at":"2026-11-30T21:00:00Z","expires_at":"2026-11-30T21:30:00Z",
+            "artist":r["artist"],"album":r["album"],"artwork_url":r["artwork_url"],
+            "position":"B1" if ordinal>1 else "A1","title":"Track %d"%ordinal}
+        return self._json(NEXT_RECORD)
     def do_PATCH(self):
         if self._failing(): return
         if self._rig_proxied(): return
@@ -673,6 +694,10 @@ class H(http.server.BaseHTTPRequestHandler):
         if self._failing(): return
         if self._rig_proxied(): return
         if self._updates(): return
+        if self.path=="/identity/album-programme/next-record":
+            global NEXT_RECORD
+            NEXT_RECORD = None
+            self.send_response(204); self.end_headers(); return
         self._json({"ok":True})
 
 # Threaded: the app fires several requests at once (and URLSession may hold

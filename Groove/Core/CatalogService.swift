@@ -230,10 +230,9 @@ struct CatalogService {
     /// before (groove-identity#32 offline mode's first-ever play of that position).
     @discardableResult
     func associatePlayToReleaseRow(epoch: UInt64, source: String, releaseId: String, ordinal: Int) async throws -> EmptyResponse {
-        struct Body: Encodable { let source: String; let releaseId: String; let ordinal: Int }
-        return try await api.post(
+        try await api.post(
             "/catalog/plays/\(epoch)/associate-release",
-            body: Body(source: source, releaseId: releaseId, ordinal: ordinal),
+            body: ReleaseRowRequest(source: source, releaseId: releaseId, ordinal: ordinal),
             as: EmptyResponse.self
         )
     }
@@ -304,7 +303,7 @@ struct CatalogService {
     func armNextRecord(source: String, releaseId: String, ordinal: Int) async throws {
         _ = try await api.put(
             "/identity/album-programme/next-record",
-            body: NextRecordRequest(source: source, releaseId: releaseId, ordinal: ordinal),
+            body: ReleaseRowRequest(source: source, releaseId: releaseId, ordinal: ordinal),
             as: EmptyResponse.self
         )
     }

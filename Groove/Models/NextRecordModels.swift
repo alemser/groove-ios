@@ -23,8 +23,9 @@ struct NextRecord: Decodable, Equatable {
     var sideLabel: String? { sideLetter(of: position).map { "Side \($0)" } }
 }
 
-/// Body for `PUT /identity/album-programme/next-record`.
-struct NextRecordRequest: Encodable {
+/// A library release's tracklist row: the body of an association to a
+/// release row and of `PUT /identity/album-programme/next-record`.
+struct ReleaseRowRequest: Encodable {
     var source: String
     var releaseId: String
     var ordinal: Int
