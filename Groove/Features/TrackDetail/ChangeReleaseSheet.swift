@@ -6,11 +6,14 @@ import SwiftUI
 /// release is already confirmed rather than letting you pick a different one.
 /// The search is `ReleaseSearchModel`'s, so re-matching a confirmed track also
 /// works with enrichers unreachable (offline mode / cloud autônomo down).
+/// Also the way out of an enrich job that found no candidates, where `title`
+/// names it "Find Release".
 struct ChangeReleaseSheet: View {
     let trackId: Int64
     var seedArtist: String?
     var seedTitle: String?
     var seedAlbum: String?
+    let title: String
     let onApplied: () -> Void
 
     @Environment(AppSettings.self) private var settings
@@ -24,12 +27,14 @@ struct ChangeReleaseSheet: View {
         seedArtist: String? = nil,
         seedTitle: String? = nil,
         seedAlbum: String? = nil,
+        title: String = "Change Release",
         onApplied: @escaping () -> Void
     ) {
         self.trackId = trackId
         self.seedArtist = seedArtist
         self.seedTitle = seedTitle
         self.seedAlbum = seedAlbum
+        self.title = title
         self.onApplied = onApplied
         _query = State(initialValue: [seedArtist, seedTitle].compactMap { $0?.nonEmpty }.joined(separator: " "))
     }
@@ -37,7 +42,7 @@ struct ChangeReleaseSheet: View {
     var body: some View {
         NavigationStack {
             resultsArea
-                .navigationTitle("Change Release")
+                .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

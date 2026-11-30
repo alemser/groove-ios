@@ -327,6 +327,15 @@ struct UserReleaseArtworkResponse: Decodable {
     var tracksUpdated: Int
 }
 
+/// Body for `POST /catalog/enrich/jobs/{id}/user-release/fork`: the candidate to copy.
+struct CandidateForkRequest: Encodable {
+    var pendingReleaseId: Int64
+}
+
+struct CandidateForkResponse: Decodable {
+    var draft: PendingRelease
+}
+
 // MARK: - Library suggestions
 
 /// An album the catalog recognized but the library holds no edition of yet

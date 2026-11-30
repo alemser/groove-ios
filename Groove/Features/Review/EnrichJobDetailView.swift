@@ -7,6 +7,17 @@ final class EnrichJobDetailModel {
     var detail: EnrichJobDetail?
     var phase: Phase = .loading
     var busyReleaseId: Int64?
+    var searchingAgain = false
+    /// A confirm the release check refused, waiting on the person's choice.
+    var refused: RefusedConfirm?
+    /// The copy open in the editor ("Edit First").
+    var editing: PendingRelease?
+
+    struct RefusedConfirm {
+        let release: PendingRelease
+        let message: String
+        let canForce: Bool
+    }
 
     enum Phase: Equatable { case loading, loaded, error(String) }
 
@@ -35,15 +46,33 @@ final class EnrichJobDetailModel {
         }
     }
 
-    func confirm(_ release: PendingRelease) async {
+    func confirm(_ release: PendingRelease, force: Bool = false) async {
         guard let settings, let messages else { return }
         busyReleaseId = release.id
-        await messages.attempt {
-            _ = try await CatalogService(settings: settings).confirmRelease(id: release.id)
+        defer { busyReleaseId = nil }
+        do {
+            try await CatalogService(settings: settings).confirmRelease(id: release.id, force: force)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            await self.load()
+            await load()
+        } catch {
+            if let refusal = error.refusal, !force {
+                refused = RefusedConfirm(release: release, message: refusal.explanation, canForce: refusal.forceable != false)
+            } else {
+                messages.error(error, retry: { await self.confirm(release, force: force) })
+            }
         }
-        busyReleaseId = nil
+    }
+
+    /// "Edit First": a copy of the candidate in the editor, where the missing times are typed in.
+    func editFirst(_ release: PendingRelease) async {
+        guard let settings, let messages else { return }
+        busyReleaseId = release.id
+        defer { busyReleaseId = nil }
+        do {
+            editing = try await CatalogService(settings: settings).forkCandidate(jobId: jobId, pendingReleaseId: release.id)
+        } catch {
+            messages.error(error, retry: { await self.editFirst(release) })
+        }
     }
 
     func discard(_ release: PendingRelease) async {
@@ -56,6 +85,17 @@ final class EnrichJobDetailModel {
             await load()
         }
         busyReleaseId = nil
+    }
+
+    /// Asks the providers again; what they find shows as candidates on this screen.
+    func searchAgain() async {
+        guard let settings, let messages else { return }
+        searchingAgain = true
+        await messages.attempt {
+            try await CatalogService(settings: settings).searchEnrichJobAgain(id: self.jobId)
+            await self.load()
+        }
+        searchingAgain = false
     }
 
     /// Deletes the underlying track outright — for when none of the
@@ -76,6 +116,9 @@ struct EnrichJobDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var model: EnrichJobDetailModel
     @State private var showDeleteConfirm = false
+    @State private var showFindRelease = false
+    @State private var jobConfirmed = false
+    @State private var showErrorDetails = false
 
     init(job: EnrichJob) {
         self.job = job
@@ -105,6 +148,29 @@ struct EnrichJobDetailView: View {
             } message: {
                 Text("Plays are detached and enrich jobs cleaned up. This can't be undone.")
             }
+            // Applying the release confirms this job too, so the screen has nothing
+            // left to show: it closes once the sheet has.
+            .sheet(isPresented: $showFindRelease, onDismiss: { if jobConfirmed { dismiss() } }) {
+                if let trackId = model.trackId {
+                    let j = model.detail?.job ?? job
+                    ChangeReleaseSheet(trackId: trackId, seedArtist: j.artist, seedTitle: j.title, title: "Find Release") {
+                        jobConfirmed = true
+                    }
+                }
+            }
+            .tracklistRefusalDialog(
+                $model.refused,
+                message: { $0.message },
+                forceLabel: { $0.canForce ? "Confirm Anyway" : nil },
+                onEditFirst: { refused in Task { await model.editFirst(refused.release) } },
+                onForce: { refused in Task { await model.confirm(refused.release, force: true) } }
+            )
+            // Saving the copy confirms this job, so the screen has nothing left to show.
+            .sheet(item: $model.editing, onDismiss: {
+                if jobConfirmed { dismiss() } else { Task { await model.load() } }
+            }) { draft in
+                EditReleaseView(jobId: model.jobId, edition: draft) { jobConfirmed = true }
+            }
             .task { model.configure(settings, messages: messages) }
     }
 
@@ -126,6 +192,7 @@ struct EnrichJobDetailView: View {
                             message: emptyMessage(for: j)
                         )
                         .frame(height: 240)
+                        if offersWayOut(j) { wayOutActions(for: j) }
                     } else {
                         ForEach(releases) { release in
                             ReleaseCandidateCard(
@@ -166,6 +233,43 @@ struct EnrichJobDetailView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
+    /// A job that finished with nothing to confirm: the person searches again or picks the release.
+    private func offersWayOut(_ job: EnrichJob) -> Bool {
+        job.status == "failed" || job.status == "complete"
+    }
+
+    /// The way out of a job with nothing to confirm: pick the release by hand,
+    /// or ask the providers again. The board's own error text stays behind
+    /// "Show details" for a support request.
+    private func wayOutActions(for job: EnrichJob) -> some View {
+        VStack(spacing: 10) {
+            if model.trackId != nil {
+                Button { showFindRelease = true } label: {
+                    Label("Find the release", systemImage: "magnifyingglass")
+                        .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).tint(Brand.accent)
+                .disabled(model.searchingAgain)
+            }
+            Button { Task { await model.searchAgain() } } label: {
+                HStack {
+                    if model.searchingAgain { ProgressView().controlSize(.mini) }
+                    Label("Search again", systemImage: "arrow.clockwise")
+                }
+                .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered).tint(Brand.accent)
+            .disabled(model.searchingAgain)
+            if job.status == "failed", let error = job.error?.nonEmpty {
+                Button(showErrorDetails ? "Hide details" : "Show details") { showErrorDetails.toggle() }
+                    .font(.caption).foregroundStyle(Brand.muted)
+                if showErrorDetails {
+                    Text(error).font(.caption2).foregroundStyle(Brand.muted).textSelection(.enabled)
+                }
+            }
+        }
+    }
+
     private func emptyIcon(for status: String) -> String {
         switch status {
         case "pending": return "hourglass"
@@ -179,17 +283,20 @@ struct EnrichJobDetailView: View {
         switch status {
         case "pending": return "Enrichment pending"
         case "enriching": return "Enriching…"
-        case "failed": return "Enrichment failed"
+        case "failed": return "Couldn't look this record up"
         default: return "No candidates"
         }
     }
+
+    /// What the buttons under an empty job offer, in the words of both empty states.
+    private static let wayOutHint = "Search again, or find the release yourself."
 
     private func emptyMessage(for job: EnrichJob) -> String {
         switch job.status {
         case "pending": return "This job hasn't started enrichment yet — check back soon."
         case "enriching": return "Still searching providers for release candidates."
-        case "failed": return job.error?.nonEmpty ?? "This job failed and produced no candidates."
-        default: return "This job finished without finding any release candidates."
+        case "failed": return "The music databases didn't answer or had no match. \(Self.wayOutHint)"
+        default: return "No release was found for this track. \(Self.wayOutHint)"
         }
     }
 }

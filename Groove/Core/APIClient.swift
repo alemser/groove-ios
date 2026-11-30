@@ -116,6 +116,15 @@ struct APIClient {
         return d
     }()
 
+    /// Chosen: same bounds as the Android client, generous for a LAN.
+    static let requestTimeout: TimeInterval = 20
+
+    /// Derived: groove-catalog bounds a provider search at 30 s (`searchCtx` in
+    /// `internal/api/enrich_service.go`), plus 10 s for the LAN and the candidate
+    /// writes, so the phone never gives up on a search the board is still
+    /// finishing. Same value in Android.
+    static let providerSearchTimeout: TimeInterval = 40
+
     private static let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.keyEncodingStrategy = .convertToSnakeCase
@@ -133,8 +142,10 @@ struct APIClient {
         try await send(path, method: "POST", query: query, body: body)
     }
 
-    func postNoContent(_ path: String) async throws {
-        _ = try await sendRaw(path, method: "POST", body: Optional<Empty>.none)
+    /// `timeout` is longer only for an endpoint that waits on the music
+    /// providers (`providerSearchTimeout`).
+    func postNoContent(_ path: String, timeout: TimeInterval = APIClient.requestTimeout) async throws {
+        _ = try await sendRaw(path, method: "POST", body: Optional<Empty>.none, timeout: timeout)
     }
 
     /// POST with a body to an endpoint that answers 204. Distinct from `post`,
@@ -169,7 +180,7 @@ struct APIClient {
         let url = try makeURL(path)
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 20
+        req.timeoutInterval = Self.requestTimeout
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = jsonBody
@@ -291,12 +302,13 @@ struct APIClient {
         _ path: String,
         method: String,
         query: [URLQueryItem] = [],
-        body: Body?
+        body: Body?,
+        timeout: TimeInterval = APIClient.requestTimeout
     ) async throws -> Data {
         let url = try makeURL(path, query: query)
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.timeoutInterval = 20
+        req.timeoutInterval = timeout
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
