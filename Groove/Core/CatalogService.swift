@@ -298,6 +298,21 @@ struct CatalogService {
         )
     }
 
+    /// Says which record goes on next (groove-identity's next record): the
+    /// first capture of it Oceano can't name is named as `ordinal`, the first
+    /// track of the side picked. Refused while a record plays.
+    func armNextRecord(source: String, releaseId: String, ordinal: Int) async throws {
+        _ = try await api.put(
+            "/identity/album-programme/next-record",
+            body: NextRecordRequest(source: source, releaseId: releaseId, ordinal: ordinal),
+            as: EmptyResponse.self
+        )
+    }
+
+    func cancelNextRecord() async throws {
+        try await api.delete("/identity/album-programme/next-record")
+    }
+
     /// Puts the pressing question away without changing the edition. A modal
     /// with no way out is a trap; the choice stays reachable on the album card.
     func dismissAlbumProgrammeEditionQuestion() async throws {

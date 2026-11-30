@@ -109,6 +109,25 @@ final class NowPlayingModel {
         await refresh(service)
     }
 
+    /// The record the owner said goes on next, while the board waits for it.
+    var nextRecord: NextRecord? { status?.nextRecord }
+
+    /// Whether to offer "Play Next": nothing plays, as far as the phone
+    /// knows. The board has the last word (it refuses while a record plays).
+    var mayArmNextRecord: Bool { streaming == nil && status?.playback.active != true }
+
+    func armNextRecord(source: String, releaseId: String, start: RecordStart, settings: AppSettings) async throws {
+        let service = CatalogService(settings: settings)
+        try await service.armNextRecord(source: source, releaseId: releaseId, ordinal: start.ordinal)
+        await refresh(service)
+    }
+
+    func cancelNextRecord(settings: AppSettings) async throws {
+        let service = CatalogService(settings: settings)
+        try await service.cancelNextRecord()
+        await refresh(service)
+    }
+
     func dismissEditionQuestion(settings: AppSettings) async throws {
         let service = CatalogService(settings: settings)
         try await service.dismissAlbumProgrammeEditionQuestion()

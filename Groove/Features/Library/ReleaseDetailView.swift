@@ -67,6 +67,7 @@ struct ReleaseDetailView: View {
     @State private var showDeleteConfirm = false
     @State private var deleting = false
     @State private var showEditSheet = false
+    @State private var nextRecordStarts: [RecordStart]?
 
     init(release: LibraryRelease) {
         self.release = release
@@ -84,8 +85,14 @@ struct ReleaseDetailView: View {
     private var label: String? { release.label?.nonEmpty ?? model.edition?.label?.nonEmpty }
     private var country: String? { release.country?.nonEmpty ?? model.edition?.country?.nonEmpty }
     private var releaseType: String? { model.edition?.releaseType?.nonEmpty?.capitalized }
-    /// Records and tapes both have sides; their tracklists split by them.
-    private var hasSides: Bool { ["vinyl", "cassette"].contains((release.releaseFormat ?? "").lowercased()) }
+    private var hasSides: Bool { formatHasSides(release.releaseFormat) }
+    private var sortedTracklist: [TracklistEntry] {
+        model.edition?.tracklist?.sorted { $0.ordinal < $1.ordinal } ?? []
+    }
+    private var starts: [RecordStart] { recordStarts(sortedTracklist, releaseFormat: release.releaseFormat) }
+    private var armedHere: NextRecord? {
+        nowPlaying.nextRecord.flatMap { $0.matches(source: release.source, releaseId: release.releaseId) ? $0 : nil }
+    }
 
     var body: some View {
         ScrollView {
@@ -130,6 +137,8 @@ struct ReleaseDetailView: View {
 
                 tracklistSection
 
+                nextRecordSection
+
                 if release.deletable {
                     Button(role: .destructive) {
                         showDeleteConfirm = true
@@ -166,7 +175,41 @@ struct ReleaseDetailView: View {
                 Task { await model.load() }
             }
         }
+        .nextRecordPicker("Which side goes on first?", starts: $nextRecordStarts) { start in
+            Task { await armNextRecord(start) }
+        }
         .task { model.configure(settings) }
+    }
+
+    /// "Play Next" while nothing plays, or the armed record with Cancel.
+    @ViewBuilder
+    private var nextRecordSection: some View {
+        if let armed = armedHere {
+            NextRecordRow(nextRecord: armed, showsRelease: false) {
+                Task { await messages.attempt { try await nowPlaying.cancelNextRecord(settings: settings) } }
+            }
+            .padding(16)
+            .grooveCard()
+        } else if model.phase == .loaded, !starts.isEmpty, nowPlaying.mayArmNextRecord {
+            Button {
+                if starts.count == 1, let only = starts.first {
+                    Task { await armNextRecord(only) }
+                } else {
+                    nextRecordStarts = starts
+                }
+            } label: {
+                Label("Play Next", systemImage: "opticaldisc")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .tint(Brand.teal)
+        }
+    }
+
+    private func armNextRecord(_ start: RecordStart) async {
+        await messages.attempt {
+            try await nowPlaying.armNextRecord(source: release.source, releaseId: release.releaseId, start: start, settings: settings)
+        }
     }
 
     @ViewBuilder
@@ -179,12 +222,12 @@ struct ReleaseDetailView: View {
             case let .error(message):
                 Text(message).font(.caption).foregroundStyle(Brand.err)
             case .loaded:
-                let tracklist = model.edition?.tracklist?.sorted { $0.ordinal < $1.ordinal } ?? []
+                let tracklist = sortedTracklist
                 if tracklist.isEmpty {
                     Text("No tracklist available for this edition.")
                         .font(.caption)
                         .foregroundStyle(Brand.muted)
-                } else if hasSides, let sides = sideGroups(tracklist) {
+                } else if hasSides, let sides = tracklistSides(tracklist) {
                     VStack(alignment: .leading, spacing: 16) {
                         ForEach(sides, id: \.side) { group in
                             VStack(alignment: .leading, spacing: 8) {
@@ -255,23 +298,6 @@ struct ReleaseDetailView: View {
                 }
             }
         }
-    }
-
-    /// Groups by the leading letter of each track's position (e.g. "A1",
-    /// "B2") — only when every entry actually has one, otherwise this isn't
-    /// really a multi-side tracklist (or the data's incomplete) and a
-    /// flat list is more honest than a half-grouped one.
-    private func sideGroups(_ tracklist: [TracklistEntry]) -> [(side: String, entries: [TracklistEntry])]? {
-        var order: [String] = []
-        var bySide: [String: [TracklistEntry]] = [:]
-        for entry in tracklist {
-            guard let first = entry.position?.first, first.isLetter else { return nil }
-            let side = String(first).uppercased()
-            if bySide[side] == nil { order.append(side) }
-            bySide[side, default: []].append(entry)
-        }
-        guard order.count > 1 else { return nil }
-        return order.map { (side: $0, entries: bySide[$0] ?? []) }
     }
 
     private func delete() async {

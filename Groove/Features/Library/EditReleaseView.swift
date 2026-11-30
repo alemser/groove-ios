@@ -20,7 +20,10 @@ struct EditReleaseView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(MessageCenter.self) private var messages
     @Environment(\.dismiss) private var dismiss
+    @Environment(NowPlayingModel.self) private var nowPlaying
     @State private var model: EditReleaseModel
+    /// Set once a new release is saved while nothing plays: "Putting it on now?"
+    @State private var nextRecordStarts: [RecordStart]?
 
     @State private var album = ""
     @State private var artist = ""
@@ -107,6 +110,18 @@ struct EditReleaseView: View {
                         .disabled(model.isSaving || model.isUploadingArtwork)
                 }
             }
+        }
+        .nextRecordPicker("Putting it on now?", starts: $nextRecordStarts, declineLabel: "Not Now") { start in
+            guard let saved = model.edition, let source = saved.source, let releaseId = saved.releaseId else { return }
+            Task {
+                await messages.attempt {
+                    try await nowPlaying.armNextRecord(source: source, releaseId: releaseId, start: start, settings: settings)
+                }
+            }
+        }
+        // The question is the last step of adding a release: answered or not, the editor closes.
+        .onChange(of: nextRecordStarts) { old, new in
+            if old != nil, new == nil { finishSaved() }
         }
         .task { model.configure(settings, messages: messages) }
         // The `jobId`/`newRelease` inits start with `model.edition` already
@@ -522,10 +537,30 @@ struct EditReleaseView: View {
             return
         }
         missingTimes = nil
+        // Saving gives a new release its job, so ask before the save whether it is one.
+        let adding = model.isNew
         if await model.save(formFields(), force: force) {
-            onSaved()
-            dismiss()
+            if adding, let starts = playNowOffer() {
+                nextRecordStarts = starts
+            } else {
+                finishSaved()
+            }
         }
+    }
+
+    private func finishSaved() {
+        onSaved()
+        dismiss()
+    }
+
+    /// A release just added is usually the record about to go on: offer to say
+    /// so, with the sides it can start from, while nothing plays. Nil when
+    /// there is nothing to offer.
+    private func playNowOffer() -> [RecordStart]? {
+        guard nowPlaying.mayArmNextRecord, let saved = model.edition,
+              saved.source?.nonEmpty != nil, saved.releaseId?.nonEmpty != nil else { return nil }
+        let starts = recordStarts(saved.tracklist ?? [], releaseFormat: saved.releaseFormat)
+        return starts.isEmpty ? nil : starts
     }
 
     private func uploadPickedArtwork(_ item: PhotosPickerItem) async {

@@ -33,6 +33,9 @@ struct HomeView: View {
                     cloudOffSection
                 }
                 nowPlayingSection
+                if let next = nowPlaying.nextRecord {
+                    nextRecordSection(next)
+                }
                 sessionSection
                 if remoteAvailable {
                     remoteSection
@@ -230,6 +233,15 @@ struct HomeView: View {
                 unknownRecordRow(epoch)
             } else {
                 summaryRow
+            }
+        }
+    }
+
+    /// The record the owner said goes on next, until it starts or they cancel.
+    private func nextRecordSection(_ next: NextRecord) -> some View {
+        Section("Up Next") {
+            NextRecordRow(nextRecord: next) {
+                Task { await messages.attempt { try await nowPlaying.cancelNextRecord(settings: settings) } }
             }
         }
     }

@@ -571,6 +571,8 @@ struct CatalogStatus: Decodable {
     /// LP from the 2001 CD of the same album: both hold the playing title, and
     /// both would claim the play.
     var playingEdition: PlayingEdition?
+    /// The record the owner said goes on next, while the board waits for it.
+    var nextRecord: NextRecord?
 
     /// Whether the given edition is the one playing.
     ///
