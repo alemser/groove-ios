@@ -264,6 +264,24 @@ struct CatalogService {
         try await api.get("/catalog/enrich/jobs/\(id)")
     }
 
+    /// Asks the providers again with the job's own artist, title and album and
+    /// keeps what they find as candidates. A failed job comes back complete,
+    /// with or without candidates.
+    func searchEnrichJobAgain(id: Int64) async throws {
+        try await api.postNoContent("/catalog/enrich/jobs/\(id)/search", timeout: APIClient.providerSearchTimeout)
+    }
+
+    /// Copies a job's candidate into the user's own editable release, for a
+    /// tracklist the release check refused. Saving it in the editor is what
+    /// confirms the job; closing unsaved drops it.
+    func forkCandidate(jobId: Int64, pendingReleaseId: Int64) async throws -> PendingRelease {
+        try await api.post(
+            "/catalog/enrich/jobs/\(jobId)/user-release/fork",
+            body: CandidateForkRequest(pendingReleaseId: pendingReleaseId),
+            as: CandidateForkResponse.self
+        ).draft
+    }
+
     @discardableResult
     func confirmRelease(id: Int64, force: Bool = false) async throws -> PendingRelease {
         var items: [URLQueryItem] = []

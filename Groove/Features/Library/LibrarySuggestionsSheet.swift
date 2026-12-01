@@ -155,21 +155,13 @@ struct LibrarySuggestionsSheet: View {
         .sheet(item: $model.forked, onDismiss: { Task { await model.load() } }) { forked in
             EditReleaseView(jobId: forked.jobId, edition: forked.draft)
         }
-        .confirmationDialog(
-            "Add anyway?",
-            isPresented: Binding(
-                get: { model.pendingForce != nil },
-                set: { if !$0 { model.pendingForce = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: model.pendingForce
-        ) { pending in
-            Button("Add Anyway") { Task { await model.add(pending.suggestion, pending.edition, force: true) } }
-            Button("Edit First") { Task { await model.edit(pending.suggestion, pending.edition) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { pending in
-            Text(pending.message)
-        }
+        .tracklistRefusalDialog(
+            $model.pendingForce,
+            message: { $0.message },
+            forceLabel: { _ in "Add Anyway" },
+            onEditFirst: { pending in Task { await model.edit(pending.suggestion, pending.edition) } },
+            onForce: { pending in Task { await model.add(pending.suggestion, pending.edition, force: true) } }
+        )
     }
 
     @ViewBuilder
