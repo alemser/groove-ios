@@ -85,3 +85,7 @@ extension NextRecord {
         return "Put it on within \(minutes) minutes (by \(by)): the next record that starts in that time is named as this one."
     }
 }
+
+/// Why "Play Next" waits: the board takes it only while nothing plays (no
+/// record, no AirPlay or Bluetooth), as it refuses an arm otherwise.
+let playNextWaitsNotice = "Available once nothing is playing."

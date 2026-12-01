@@ -181,7 +181,9 @@ struct ReleaseDetailView: View {
         .task { model.configure(settings) }
     }
 
-    /// "Play Next" while nothing plays, or the armed record with Cancel.
+    /// "Play Next", or the armed record with Cancel. While something plays the
+    /// button stays, dimmed, and a tap says why it waits: hidden, it read as a
+    /// release that has no Play Next.
     @ViewBuilder
     private var nextRecordSection: some View {
         if let armed = armedHere {
@@ -190,9 +192,12 @@ struct ReleaseDetailView: View {
             }
             .padding(16)
             .grooveCard()
-        } else if model.phase == .loaded, !starts.isEmpty, nowPlaying.mayArmNextRecord {
+        } else if model.phase == .loaded, !starts.isEmpty {
+            let mayArm = nowPlaying.mayArmNextRecord
             Button {
-                if starts.count == 1, let only = starts.first {
+                if !mayArm {
+                    messages.info(playNextWaitsNotice)
+                } else if starts.count == 1, let only = starts.first {
                     Task { await armNextRecord(only) }
                 } else {
                     nextRecordStarts = starts
@@ -202,7 +207,7 @@ struct ReleaseDetailView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
-            .tint(Brand.teal)
+            .tint(mayArm ? Brand.teal : Brand.muted)
         }
     }
 
