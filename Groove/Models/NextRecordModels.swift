@@ -8,6 +8,8 @@ struct NextRecord: Decodable, Equatable {
     var source: String
     var releaseId: String
     var ordinal: Int
+    var armedAt: String?
+    /// When the board stops waiting: `armedAt` plus groove-identity's `nextrecord.Lifetime`.
     var expiresAt: String?
     var artist: String?
     var album: String?

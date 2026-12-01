@@ -208,7 +208,7 @@ struct ReleaseDetailView: View {
 
     private func armNextRecord(_ start: RecordStart) async {
         await messages.attempt {
-            try await nowPlaying.armNextRecord(source: release.source, releaseId: release.releaseId, start: start, settings: settings)
+            try await nowPlaying.armNextRecord(source: release.source, releaseId: release.releaseId, start: start, settings: settings, messages: messages)
         }
     }
 

@@ -171,15 +171,7 @@ struct RulesView: View {
         } else {
             outcome = rule.then == .selectInput ? "input switched" : "power-off sent"
         }
-        return "Last run \(Self.formatTime(run.at)) · \(outcome)"
-    }
-
-    /// Time only for today, date and time otherwise.
-    private static func formatTime(_ iso: String) -> String {
-        guard let date = Format.date(iso) else { return iso }
-        return Calendar.current.isDateInToday(date)
-            ? date.formatted(date: .omitted, time: .shortened)
-            : date.formatted(date: .abbreviated, time: .shortened)
+        return "Last run \(Format.clockTime(run.at) ?? run.at) · \(outcome)"
     }
 
     // MARK: - Loading and saving

@@ -40,5 +40,21 @@ final class NextRecordTests: XCTestCase {
         XCTAssertTrue(next.matches(source: "user", releaseId: "rel-9"))
         XCTAssertEqual(next.sideLabel, "Side B")
         XCTAssertEqual(next.album, "Diamond Life")
+        XCTAssertEqual(next.waitMinutes, 30)
+    }
+
+    func testTheOwnerIsToldHowLongTheBoardWaits() {
+        let armed = Date()
+        let iso = ISO8601DateFormatter()
+        let next = NextRecord(source: "user", releaseId: "rel-9", ordinal: 1,
+                              armedAt: iso.string(from: armed), expiresAt: iso.string(from: armed.addingTimeInterval(300)))
+        XCTAssertEqual(next.waitMinutes, 5)
+        XCTAssertTrue(next.armedNotice.hasPrefix("Put it on within 5 minutes (by "), next.armedNotice)
+    }
+
+    func testWithoutTheBoardsTimesTheNoticeNamesNoDeadline() {
+        let next = NextRecord(source: "user", releaseId: "rel-9", ordinal: 1)
+        XCTAssertNil(next.waitMinutes)
+        XCTAssertEqual(next.armedNotice, "Put it on now: the next record that starts is named as this one.")
     }
 }

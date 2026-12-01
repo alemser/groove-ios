@@ -10,7 +10,9 @@ struct NextRecordRow: View {
 
     private var detail: String {
         let start = nextRecord.sideLabel ?? nextRecord.title?.nonEmpty.map { "From \"\($0)\"" }
-        return ["Oceano names it when it starts", start].compactMap { $0 }.joined(separator: " · ")
+        let names = Format.clockTime(nextRecord.expiresAt).map { "Oceano names it if it starts by \($0)" }
+            ?? "Oceano names it when it starts"
+        return [names, start].compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -65,5 +67,21 @@ extension View {
         } message: { _ in
             Text("Oceano names it when it starts, even the first time it hears it.")
         }
+    }
+}
+
+extension NextRecord {
+    /// Whole minutes the board waits for the record, from the times it sent; nil without them.
+    var waitMinutes: Int? {
+        guard let armed = Format.date(armedAt), let expires = Format.date(expiresAt) else { return nil }
+        return Int((expires.timeIntervalSince(armed) / 60).rounded())
+    }
+
+    /// What the owner is told once the board waits: for how long, and until when.
+    var armedNotice: String {
+        guard let minutes = waitMinutes, let by = Format.clockTime(expiresAt) else {
+            return "Put it on now: the next record that starts is named as this one."
+        }
+        return "Put it on within \(minutes) minutes (by \(by)): the next record that starts in that time is named as this one."
     }
 }

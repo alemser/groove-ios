@@ -115,7 +115,7 @@ struct EditReleaseView: View {
             guard let saved = model.edition, let source = saved.source, let releaseId = saved.releaseId else { return }
             Task {
                 await messages.attempt {
-                    try await nowPlaying.armNextRecord(source: source, releaseId: releaseId, start: start, settings: settings)
+                    try await nowPlaying.armNextRecord(source: source, releaseId: releaseId, start: start, settings: settings, messages: messages)
                 }
             }
         }

@@ -45,6 +45,14 @@ enum Format {
         return date.formatted(date: .abbreviated, time: .shortened)
     }
 
+    /// Time only for today ("18:07"), date and time otherwise; nil for no date.
+    static func clockTime(_ raw: String?) -> String? {
+        guard let date = date(raw) else { return nil }
+        return Calendar.current.isDateInToday(date)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(date: .abbreviated, time: .shortened)
+    }
+
     /// Relative under an hour ("12 min ago"), then switches to an absolute
     /// clock time with seconds — past the 1h mark, rounding to "2h ago" loses
     /// the precision needed to tell apart two same-session unresolved plays.

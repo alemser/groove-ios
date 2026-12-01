@@ -328,8 +328,8 @@ def restore_tick():
     UPDATE_STATUS["last_restore"] = result
     RESTORE_PENDING = None
 
-def now_utc():
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+def now_utc(after_s=0):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + after_s))
 # Release -> (remind, epoch seconds) of the last "put off" answer, as groove-updater keeps it.
 UPDATE_PUT_OFF = {}
 
@@ -365,7 +365,7 @@ def update_route_raw(method, path, body):
         s["time_zone"] = body["time_zone"]; return 200, s
     if s["preference"] == "unset": return 409, {"error": "no update preference set yet"}
     if method == "POST" and path == "/system/updates/check":
-        s["last_check"] = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "error": ""}
+        s["last_check"] = {"at": now_utc(), "error": ""}
         return 202, s
     if method == "POST" and path == "/system/updates/approval":
         if not s["available"] or body.get("release") != s["available"]["release"]:
@@ -680,7 +680,8 @@ class H(http.server.BaseHTTPRequestHandler):
         i=int(str(body.get("release_id","rel-0")).replace("rel-","") or 0)
         r=release(i); ordinal=int(body.get("ordinal",1))
         NEXT_RECORD={"source":body.get("source"),"release_id":body.get("release_id"),"ordinal":ordinal,
-            "armed_at":"2026-11-30T21:00:00Z","expires_at":"2026-11-30T21:30:00Z",
+            # groove-identity waits nextrecord.Lifetime (5 min) from the arm.
+            "armed_at":now_utc(),"expires_at":now_utc(300),
             "artist":r["artist"],"album":r["album"],"artwork_url":r["artwork_url"],
             "position":"B1" if ordinal>1 else "A1","title":"Track %d"%ordinal}
         return self._json(NEXT_RECORD)

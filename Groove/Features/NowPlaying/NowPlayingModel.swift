@@ -116,10 +116,14 @@ final class NowPlayingModel {
     /// knows. The board has the last word (it refuses while a record plays).
     var mayArmNextRecord: Bool { streaming == nil && status?.playback.active != true }
 
-    func armNextRecord(source: String, releaseId: String, start: RecordStart, settings: AppSettings) async throws {
+    /// Arms the record, then tells the owner how long the board waits for it.
+    func armNextRecord(source: String, releaseId: String, start: RecordStart, settings: AppSettings, messages: MessageCenter) async throws {
         let service = CatalogService(settings: settings)
         try await service.armNextRecord(source: source, releaseId: releaseId, ordinal: start.ordinal)
         await refresh(service)
+        if let armed = nextRecord, armed.matches(source: source, releaseId: releaseId) {
+            messages.info(armed.armedNotice)
+        }
     }
 
     func cancelNextRecord(settings: AppSettings) async throws {
