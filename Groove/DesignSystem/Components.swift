@@ -310,6 +310,7 @@ enum SourceStyle {
         case "local_index": return "Local"
         case "album_programme": return "Programme"
         case "programme_hold": return "Hold"
+        case "next_record": return "Play Next"
         default: return source.replacingOccurrences(of: "_", with: " ")
         }
     }
