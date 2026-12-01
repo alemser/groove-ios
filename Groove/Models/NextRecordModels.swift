@@ -46,7 +46,12 @@ func formatHasSides(_ releaseFormat: String?) -> Bool {
     ["vinyl", "cassette"].contains((releaseFormat ?? "").lowercased())
 }
 
-/// The side letter of a position such as "A1" or "b2", or nil.
+/// The side letter of a position such as "A1" or "b2", or nil: the side a
+/// row belongs to, for grouping a tracklist and for where a record can start.
+/// Any letter counts (a box set runs to side H). It is not the editor's
+/// `vinylSideAndTrack`, which decides which labels it may rewrite and takes only
+/// A–D references it can renumber safely, nor `Format.trackPosition`, which
+/// words a "Side A · Track 2" label and needs the track number too.
 func sideLetter(of position: String?) -> String? {
     guard let first = position?.first, first.isLetter else { return nil }
     return String(first).uppercased()

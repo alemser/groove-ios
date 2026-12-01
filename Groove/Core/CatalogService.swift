@@ -318,11 +318,12 @@ struct CatalogService {
     /// Says which record goes on next (groove-identity's next record): the
     /// first capture of it Oceano can't name is named as `ordinal`, the first
     /// track of the side picked. Refused while a record plays.
-    func armNextRecord(source: String, releaseId: String, ordinal: Int) async throws {
-        _ = try await api.put(
+    /// Answers the record as the board now waits for it: until when, and what it will show.
+    func armNextRecord(source: String, releaseId: String, ordinal: Int) async throws -> NextRecord {
+        try await api.put(
             "/identity/album-programme/next-record",
             body: ReleaseRowRequest(source: source, releaseId: releaseId, ordinal: ordinal),
-            as: EmptyResponse.self
+            as: NextRecord.self
         )
     }
 

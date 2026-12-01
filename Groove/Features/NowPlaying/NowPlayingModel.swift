@@ -119,11 +119,9 @@ final class NowPlayingModel {
     /// Arms the record, then tells the owner how long the board waits for it.
     func armNextRecord(source: String, releaseId: String, start: RecordStart, settings: AppSettings, messages: MessageCenter) async throws {
         let service = CatalogService(settings: settings)
-        try await service.armNextRecord(source: source, releaseId: releaseId, ordinal: start.ordinal)
+        let armed = try await service.armNextRecord(source: source, releaseId: releaseId, ordinal: start.ordinal)
+        messages.info(armed.armedNotice)
         await refresh(service)
-        if let armed = nextRecord, armed.matches(source: source, releaseId: releaseId) {
-            messages.info(armed.armedNotice)
-        }
     }
 
     func cancelNextRecord(settings: AppSettings) async throws {

@@ -33,14 +33,14 @@ final class NextRecordTests: XCTestCase {
         let status = try APIClient.decoder.decode(CatalogStatus.self, from: Data("""
         {"playback": {"active": false},
          "next_record": {"source": "user", "release_id": "rel-9", "ordinal": 3,
-                         "armed_at": "2026-11-30T21:00:00Z", "expires_at": "2026-11-30T21:30:00Z",
+                         "armed_at": "2026-11-30T21:00:00Z", "expires_at": "2026-11-30T21:05:00Z",
                          "artist": "Sade", "album": "Diamond Life", "position": "B1", "title": "Why Can't We Live Together"}}
         """.utf8))
         let next = try XCTUnwrap(status.nextRecord)
         XCTAssertTrue(next.matches(source: "user", releaseId: "rel-9"))
         XCTAssertEqual(next.sideLabel, "Side B")
         XCTAssertEqual(next.album, "Diamond Life")
-        XCTAssertEqual(next.waitMinutes, 30)
+        XCTAssertEqual(next.waitMinutes, 5)
     }
 
     func testTheOwnerIsToldHowLongTheBoardWaits() {
@@ -56,5 +56,16 @@ final class NextRecordTests: XCTestCase {
         let next = NextRecord(source: "user", releaseId: "rel-9", ordinal: 1)
         XCTAssertNil(next.waitMinutes)
         XCTAssertEqual(next.armedNotice, "Put it on now: the next record that starts is named as this one.")
+    }
+
+    /// The arm's answer (groove-identity's next_record) is what the notice is told from.
+    func testTheArmsAnswerTellsTheDeadline() throws {
+        let next = try APIClient.decoder.decode(NextRecord.self, from: Data("""
+        {"source": "user", "release_id": "rel-9", "ordinal": 1,
+         "armed_at": "2026-12-01T19:26:46.1Z", "expires_at": "2026-12-01T19:31:46.1Z",
+         "artist": "Sugar", "album": "Copper Blue", "position": "A1", "title": "The Act We Act"}
+        """.utf8))
+        XCTAssertEqual(next.waitMinutes, 5)
+        XCTAssertTrue(next.armedNotice.hasPrefix("Put it on within 5 minutes (by "), next.armedNotice)
     }
 }
