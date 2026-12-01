@@ -113,11 +113,7 @@ struct EditReleaseView: View {
         }
         .nextRecordPicker("Putting it on now?", starts: $nextRecordStarts, declineLabel: "Not Now") { start in
             guard let saved = model.edition, let source = saved.source, let releaseId = saved.releaseId else { return }
-            Task {
-                await messages.attempt {
-                    try await nowPlaying.armNextRecord(source: source, releaseId: releaseId, start: start, settings: settings, messages: messages)
-                }
-            }
+            Task { await nowPlaying.armNextRecord(source: source, releaseId: releaseId, start: start, settings: settings, messages: messages) }
         }
         // The question is the last step of adding a release: answered or not, the editor closes.
         .onChange(of: nextRecordStarts) { old, new in

@@ -175,8 +175,8 @@ struct ReleaseDetailView: View {
                 Task { await model.load() }
             }
         }
-        .nextRecordPicker("Which side goes on first?", starts: $nextRecordStarts) { start in
-            Task { await armNextRecord(start) }
+        .nextRecordPicker(whichSideFirst, starts: $nextRecordStarts) { start in
+            Task { await nowPlaying.armNextRecord(source: release.source, releaseId: release.releaseId, start: start, settings: settings, messages: messages) }
         }
         .task { model.configure(settings) }
     }
@@ -195,12 +195,11 @@ struct ReleaseDetailView: View {
         } else if model.phase == .loaded, !starts.isEmpty {
             let mayArm = nowPlaying.mayArmNextRecord
             Button {
-                if !mayArm {
-                    messages.info(playNextWaitsNotice)
-                } else if starts.count == 1, let only = starts.first {
-                    Task { await armNextRecord(only) }
-                } else {
-                    nextRecordStarts = starts
+                Task {
+                    await nowPlaying.playNext(
+                        source: release.source, releaseId: release.releaseId, settings: settings, messages: messages,
+                        starts: { starts }, ask: { nextRecordStarts = $0 }
+                    )
                 }
             } label: {
                 Label("Play Next", systemImage: "opticaldisc")
@@ -211,11 +210,6 @@ struct ReleaseDetailView: View {
         }
     }
 
-    private func armNextRecord(_ start: RecordStart) async {
-        await messages.attempt {
-            try await nowPlaying.armNextRecord(source: release.source, releaseId: release.releaseId, start: start, settings: settings, messages: messages)
-        }
-    }
 
     @ViewBuilder
     private var tracklistSection: some View {

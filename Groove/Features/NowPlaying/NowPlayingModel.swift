@@ -117,11 +117,39 @@ final class NowPlayingModel {
     var mayArmNextRecord: Bool { streaming == nil && status?.playback.active != true }
 
     /// Arms the record, then tells the owner how long the board waits for it.
-    func armNextRecord(source: String, releaseId: String, start: RecordStart, settings: AppSettings, messages: MessageCenter) async throws {
+    /// A refusal goes to `messages`, with Retry.
+    func armNextRecord(source: String, releaseId: String, start: RecordStart, settings: AppSettings, messages: MessageCenter) async {
         let service = CatalogService(settings: settings)
-        let armed = try await service.armNextRecord(source: source, releaseId: releaseId, ordinal: start.ordinal)
-        messages.info(armed.armedNotice)
-        await refresh(service)
+        await messages.attempt {
+            let armed = try await service.armNextRecord(source: source, releaseId: releaseId, ordinal: start.ordinal)
+            messages.info(armed.armedNotice)
+            await self.refresh(service)
+        }
+    }
+
+    /// "Play Next" on a release. While something plays, says why it waits.
+    /// Otherwise reads where the record can start: one way is armed at once,
+    /// several go to `ask` so the owner picks the side.
+    func playNext(
+        source: String,
+        releaseId: String,
+        settings: AppSettings,
+        messages: MessageCenter,
+        starts: @escaping @MainActor () async throws -> [RecordStart],
+        ask: @escaping @MainActor ([RecordStart]) -> Void
+    ) async {
+        guard mayArmNextRecord else {
+            messages.info(playNextWaitsNotice)
+            return
+        }
+        await messages.attempt {
+            let options = try await starts()
+            if options.count > 1 {
+                ask(options)
+            } else if let only = options.first {
+                await self.armNextRecord(source: source, releaseId: releaseId, start: only, settings: settings, messages: messages)
+            }
+        }
     }
 
     func cancelNextRecord(settings: AppSettings) async throws {

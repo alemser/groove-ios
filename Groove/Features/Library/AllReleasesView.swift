@@ -6,7 +6,8 @@ import Observation
 final class AllReleasesModel {
     var releases: [LibraryRelease] = []
     var phase: Phase = .loading
-    var deletingId: String?
+    /// The row waiting on the board: being removed, or reading where it starts.
+    var busyId: String?
 
     enum Phase: Equatable { case loading, loaded, error(String) }
 
@@ -47,12 +48,22 @@ final class AllReleasesModel {
 
     func delete(_ release: LibraryRelease) async {
         guard let settings, let messages else { return }
-        deletingId = release.id
+        busyId = release.id
         await messages.attempt {
             try await CatalogService(settings: settings).deleteLibraryRelease(source: release.source, releaseId: release.releaseId)
             self.releases.removeAll { $0.id == release.id }
         }
-        deletingId = nil
+        busyId = nil
+    }
+
+    /// Where the record can start, from its edition's tracklist: the listing
+    /// carries only the count.
+    func starts(of release: LibraryRelease) async throws -> [RecordStart] {
+        guard let settings else { return [] }
+        busyId = release.id
+        defer { busyId = nil }
+        let edition = try await CatalogService(settings: settings).confirmedEdition(source: release.source, releaseId: release.releaseId)
+        return recordStarts(edition.tracklist ?? [], releaseFormat: release.releaseFormat)
     }
 }
 
@@ -63,8 +74,11 @@ final class AllReleasesModel {
 struct AllReleasesView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(MessageCenter.self) private var messages
+    @Environment(NowPlayingModel.self) private var nowPlaying
     @Environment(\.dismiss) private var dismiss
     @State private var model = AllReleasesModel()
+    @State private var playNextRelease: LibraryRelease?
+    @State private var nextRecordStarts: [RecordStart]?
     @State private var search = ""
     @State private var mineOnly = false
     @State private var editingRelease: LibraryRelease?
@@ -117,6 +131,21 @@ struct AllReleasesView: View {
             } message: {
                 Text("The release and its tracklist are deleted. This can't be undone.")
             }
+            .nextRecordPicker(whichSideFirst, starts: $nextRecordStarts) { start in
+                guard let release = playNextRelease else { return }
+                Task { await nowPlaying.armNextRecord(source: release.source, releaseId: release.releaseId, start: start, settings: settings, messages: messages) }
+            }
+    }
+
+    private func playNext(_ release: LibraryRelease) async {
+        await nowPlaying.playNext(
+            source: release.source, releaseId: release.releaseId, settings: settings, messages: messages,
+            starts: { try await model.starts(of: release) },
+            ask: { starts in
+                playNextRelease = release
+                nextRecordStarts = starts
+            }
+        )
     }
 
     private var deleteConfirmTitle: String {
@@ -146,8 +175,20 @@ struct AllReleasesView: View {
                         .listRowInsets(EdgeInsets())
                     }
                     ForEach(filteredReleases) { release in
-                        AllReleaseRow(release: release, busy: model.deletingId == release.id)
+                        AllReleaseRow(release: release, busy: model.busyId == release.id)
                             .listRowBackground(Brand.surface)
+                            // No full swipe: a record armed by accident would
+                            // name the next one that starts as this one.
+                            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                if release.neverPlayed, release.tracklistCount > 0 {
+                                    Button {
+                                        Task { await playNext(release) }
+                                    } label: {
+                                        Label("Play Next", systemImage: "opticaldisc")
+                                    }
+                                    .tint(nowPlaying.mayArmNextRecord ? Brand.teal : Brand.muted)
+                                }
+                            }
                             // Full swipe fires the first action — Remove, which
                             // only sets `deletingRelease` and still goes through
                             // the confirmation dialog below, never deletes outright.
@@ -157,7 +198,7 @@ struct AllReleasesView: View {
                                 } label: {
                                     Label("Remove", systemImage: "trash")
                                 }
-                                .disabled(!(release.owned && release.deletable))
+                                .disabled(!release.neverPlayed)
 
                                 Button {
                                     editingRelease = release
@@ -176,9 +217,12 @@ struct AllReleasesView: View {
     }
 }
 
-/// Info-only row — Edit/Remove live in `.swipeActions` on this row (the
-/// standard iOS pattern), not inline, so the list reads like any other
-/// release list instead of every row carrying its own button pair.
+/// Info-only row: its actions live in `.swipeActions` (the standard iOS
+/// pattern), so the list reads like any other release list instead of every
+/// row carrying its own buttons. A swipe left gives Edit and Remove; on a
+/// release never played, a swipe right gives Play Next, since it is usually
+/// the record about to go on. While something plays Play Next is dimmed and a
+/// tap says why it waits.
 private struct AllReleaseRow: View {
     let release: LibraryRelease
     let busy: Bool

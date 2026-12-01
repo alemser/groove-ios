@@ -122,6 +122,10 @@ struct LibraryRelease: Decodable, Identifiable, Hashable {
     var lastPlayedAt: String?
 
     var id: String { "\(source):\(releaseId)" }
+
+    /// Mine, and nothing of it heard yet: no catalog track, no job (the
+    /// server's `deletable`). All Releases offers to remove it and to play it next.
+    var neverPlayed: Bool { owned && deletable }
 }
 
 struct LibraryReleasesResponse: Decodable {

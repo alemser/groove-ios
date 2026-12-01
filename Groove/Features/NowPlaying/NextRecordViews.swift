@@ -89,3 +89,6 @@ extension NextRecord {
 /// Why "Play Next" waits: the board takes it only while nothing plays (no
 /// record, no AirPlay or Bluetooth), as it refuses an arm otherwise.
 let playNextWaitsNotice = "Available once nothing is playing."
+
+/// The side question when "Play Next" is tapped on a release with more than one.
+let whichSideFirst = "Which side goes on first?"
