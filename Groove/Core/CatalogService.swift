@@ -300,7 +300,9 @@ struct CatalogService {
         try await api.postNoContent("/identity/album-programme/confirm-session")
     }
 
-    /// Answers "which pressing is playing" (groove-identity#38).
+    /// Answers "which pressing is playing" (groove-identity#38), or changes the
+    /// pressing the board chose by itself (`/status` `edition_notice`): it is
+    /// accepted at any time in the session, not only while a question is open.
     ///
     /// The operator's answer outranks every acoustic and metadata signal,
     /// because all of them were only ever trying to infer what the operator can
@@ -331,8 +333,9 @@ struct CatalogService {
         try await api.delete("/identity/album-programme/next-record")
     }
 
-    /// Puts the pressing question away without changing the edition. A modal
-    /// with no way out is a trap; the choice stays reachable on the album card.
+    /// Keeps the edition that is showing: puts the pressing question away
+    /// unanswered, or accepts the pressing the board chose by itself, which
+    /// takes `edition_notice` off `/status`.
     func dismissAlbumProgrammeEditionQuestion() async throws {
         try await api.postNoContent("/identity/album-programme/dismiss-edition-question")
     }

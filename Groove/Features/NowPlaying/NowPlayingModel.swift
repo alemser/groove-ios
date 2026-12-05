@@ -35,6 +35,10 @@ final class NowPlayingModel {
     /// The open "which pressing is this?" question, if any (groove-identity#38).
     var editionQuestion: EditionQuestion? { status?.editionQuestion }
 
+    /// The pressing the board chose by itself, to tell the owner about; nil
+    /// while a question is open.
+    var editionNotice: EditionNotice? { status?.shownEditionNotice }
+
     /// What AirPlay or Bluetooth is playing. groove-display ranks a stream
     /// above the record, and so does every screen here.
     var streaming: StreamingPlayback? { status?.streaming }
@@ -100,13 +104,38 @@ final class NowPlayingModel {
         hasLoadedOnce = true
     }
 
-    /// Answers the edition question. The session moves to that edition's
-    /// tracklist and is not asked again this sitting; the next poll clears the
-    /// card because the question is gone server-side.
-    func chooseEdition(_ option: EditionOption, settings: AppSettings) async throws {
+    /// Says which pressing is playing: the answer to the edition question, or a
+    /// change from the one the board chose. The session moves to that edition's
+    /// tracklist and is not asked again this sitting; the status read after it
+    /// carries neither the question nor the notice. A failure goes to
+    /// `messages`, with Retry.
+    func chooseEdition(_ option: EditionOption, settings: AppSettings, messages: MessageCenter) async {
+        await settleEdition(settings: settings, messages: messages) {
+            try await $0.chooseAlbumProgrammeEdition(source: option.source, releaseId: option.releaseId)
+        }
+    }
+
+    /// Keeps the pressing that is showing: puts the edition question away
+    /// unanswered, or accepts the one the board chose. A failure goes to
+    /// `messages`, with Retry.
+    func keepEdition(settings: AppSettings, messages: MessageCenter) async {
+        await settleEdition(settings: settings, messages: messages) {
+            try await $0.dismissAlbumProgrammeEditionQuestion()
+        }
+    }
+
+    /// Sends what the owner said about the pressing playing, then reads the
+    /// status it changed.
+    private func settleEdition(
+        settings: AppSettings,
+        messages: MessageCenter,
+        _ send: @escaping @MainActor (CatalogService) async throws -> Void
+    ) async {
         let service = CatalogService(settings: settings)
-        try await service.chooseAlbumProgrammeEdition(source: option.source, releaseId: option.releaseId)
-        await refresh(service)
+        await messages.attempt {
+            try await send(service)
+            await self.refresh(service)
+        }
     }
 
     /// The record the owner said goes on next, while the board waits for it.
@@ -155,12 +184,6 @@ final class NowPlayingModel {
     func cancelNextRecord(settings: AppSettings) async throws {
         let service = CatalogService(settings: settings)
         try await service.cancelNextRecord()
-        await refresh(service)
-    }
-
-    func dismissEditionQuestion(settings: AppSettings) async throws {
-        let service = CatalogService(settings: settings)
-        try await service.dismissAlbumProgrammeEditionQuestion()
         await refresh(service)
     }
 

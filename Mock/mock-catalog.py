@@ -14,6 +14,10 @@ MOCK_EDITION_QUESTION=1 opens a "which pressing is playing?" question on
 /status, offering two of the library's releases (rel-0 and rel-3); choosing or
 dismissing closes it.
 
+MOCK_EDITION_NOTICE=1 puts an edition_notice on /status: the board chose the
+vinyl of those two by itself. Choosing the other or keeping it takes the
+notice away.
+
 PUT /identity/album-programme/next-record ("Play Next") arms the release as the
 next record and /status carries next_record until DELETE; with a record
 playing (no IDLE=1) it answers 409, as groove-identity does.
@@ -64,6 +68,7 @@ import json, os, struct, zlib, http.server, socketserver, re
 from urllib.parse import urlparse, parse_qs
 
 EDITION_QUESTION_OPEN = os.environ.get("MOCK_EDITION_QUESTION") == "1"
+EDITION_NOTICE_STANDS = os.environ.get("MOCK_EDITION_NOTICE") == "1"
 # The record the owner said goes on next (groove-identity next_record), or None.
 NEXT_RECORD = None
 RIG_URL = os.environ.get("RIG_URL", "").rstrip("/")
@@ -125,15 +130,27 @@ def release(i):
         "owned": i%3==0,"deletable": i%3==0,"tracklist_count":10+i,"catalog_tracks":i%4,
         "confirmed_at":"2026-07-10T12:00:00Z"}
 
-def edition_question():
+def edition_candidates():
+    """The two releases the record playing could be: the vinyl, then the CD."""
     a, b = release(0), release(3)
     return {"artist": a["artist"], "album": a["album"], "track_id": 100, "candidates": [
         {"source": a["source"], "release_id": a["release_id"], "album": a["album"], "year": "1977",
-         "release_format": "vinyl", "artwork_url": a["artwork_url"], "tracklist_count": 10,
-         "position": "A1", "suggested": True, "suggested_why": "the detector hears vinyl"},
+         "release_format": "vinyl", "artwork_url": a["artwork_url"], "tracklist_count": 10, "position": "A1"},
         {"source": b["source"], "release_id": b["release_id"], "album": b["album"], "year": "2001",
          "release_format": "cd", "artwork_url": b["artwork_url"], "tracklist_count": 12, "position": "1"},
     ]}
+
+def edition_question():
+    q = edition_candidates()
+    q["candidates"][0].update({"suggested": True, "suggested_why": "the detector hears vinyl"})
+    return q
+
+def edition_notice():
+    n = edition_candidates()
+    chosen = n["candidates"][0]
+    n.update({"chosen_at": "2026-12-05T13:00:00Z", "source": chosen["source"], "release_id": chosen["release_id"],
+        "why": "the detector hears vinyl, which rules out every other release"})
+    return n
 
 def stylus_state():
     return {"active":True,"profile":{"id":1,"catalog_id":9,"brand":"Ortofon","model":"2M Blue",
@@ -524,6 +541,8 @@ class H(http.server.BaseHTTPRequestHandler):
                 del status["enricher_chain"]  # groove-catalog omits it when empty
             if EDITION_QUESTION_OPEN:
                 status["edition_question"] = edition_question()
+            if EDITION_NOTICE_STANDS:
+                status["edition_notice"] = edition_notice()
             if NEXT_RECORD:
                 status["next_record"] = NEXT_RECORD
             return self._json(status)
@@ -603,11 +622,11 @@ class H(http.server.BaseHTTPRequestHandler):
         if self._rig_proxied(): return
         if self._updates(): return
         if self._backup(): return
-        global EDITION_QUESTION_OPEN
+        global EDITION_QUESTION_OPEN, EDITION_NOTICE_STANDS
         if self.path=="/catalog/stylus/replace": return self._json(stylus_state())
         if self.path=="/catalog/user-releases/prefill-from-search": return self._json(prefill(self._body()))
         if self.path in ("/identity/album-programme/choose-edition", "/identity/album-programme/dismiss-edition-question"):
-            EDITION_QUESTION_OPEN = False
+            EDITION_QUESTION_OPEN = EDITION_NOTICE_STANDS = False
             self.send_response(204); self.end_headers(); return
         m=re.match(r"/catalog/library/suggestions/(\d+)/(accept|fork|dismiss)",self.path)
         if m:

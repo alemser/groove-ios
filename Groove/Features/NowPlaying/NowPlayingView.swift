@@ -63,10 +63,27 @@ struct NowPlayingView: View {
             streaming(stream)
         } else if let pb = model.status?.playback, pb.active {
             playing(pb)
-        } else if model.isLikelyTransitioning() {
-            recognizing
         } else {
-            idle
+            VStack(spacing: 0) {
+                editionNotice
+                    .frame(maxWidth: 520)
+                    .padding()
+                if model.isLikelyTransitioning() {
+                    recognizing
+                } else {
+                    idle
+                }
+            }
+        }
+    }
+
+    /// The pressing Oceano chose by itself, while that notice stands. A
+    /// statement, not a question: it leads the player in the screen's own flow,
+    /// scrolls with it and covers nothing.
+    @ViewBuilder
+    private var editionNotice: some View {
+        if let notice = model.editionNotice {
+            EditionNoticePrompt(notice: notice)
         }
     }
 
@@ -93,6 +110,7 @@ struct NowPlayingView: View {
     private func playing(_ pb: Playback) -> some View {
         ScrollView {
             VStack(spacing: 18) {
+                editionNotice
                 Artwork(raw: pb.artworkUrl, cornerRadius: 20, label: artworkLabel(pb), isRecognizing: pb.isRecognizing)
                     .frame(maxWidth: 300, maxHeight: 300)
                     .aspectRatio(1, contentMode: .fit)
@@ -162,6 +180,7 @@ struct NowPlayingView: View {
     private func streaming(_ s: StreamingPlayback) -> some View {
         ScrollView {
             VStack(spacing: 18) {
+                editionNotice
                 Artwork(raw: s.artworkUrl, cornerRadius: 20,
                         label: [s.title?.nonEmpty, s.artist?.nonEmpty].compactMap { $0 }.joined(separator: " by "))
                     .frame(maxWidth: 300, maxHeight: 300)

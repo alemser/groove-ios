@@ -65,7 +65,8 @@ final class SupportLogTests: XCTestCase {
 
 /// Answers every request to `host` with `answer` (no answer: the connection fails), and
 /// records the request: its path, method, content type and body, and how many came.
-/// Shared by the tests of the board's file routes (support log, backup).
+/// Shared by the tests that drive the app's calls to the board (support log, backup,
+/// the pressing playing).
 final class StubProtocol: URLProtocol {
     static let host = "oceano.test"
     nonisolated(unsafe) static var answer: (status: Int, headers: [String: String], body: Data)?
@@ -74,6 +75,8 @@ final class StubProtocol: URLProtocol {
     nonisolated(unsafe) static var lastContentType: String?
     nonisolated(unsafe) static var lastBody: Data?
     nonisolated(unsafe) static var requestCount = 0
+    /// Every request so far, in order: a model that reads again after it writes makes two.
+    nonisolated(unsafe) static var requests: [(method: String?, path: String?, body: Data?)] = []
 
     /// An APIClient whose session answers through the stub.
     static func api() -> APIClient {
@@ -117,6 +120,7 @@ final class StubProtocol: URLProtocol {
         lastContentType = nil
         lastBody = nil
         requestCount = 0
+        requests = []
     }
 
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == host }
@@ -128,6 +132,7 @@ final class StubProtocol: URLProtocol {
         Self.lastContentType = request.value(forHTTPHeaderField: "Content-Type")
         Self.lastBody = request.httpBody ?? request.httpBodyStream.map(Self.read)
         Self.requestCount += 1
+        Self.requests.append((Self.lastMethod, Self.lastPath, Self.lastBody))
         guard let answer = Self.answer, let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil, headerFields: answer.headers) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))

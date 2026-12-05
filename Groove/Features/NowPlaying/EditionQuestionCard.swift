@@ -3,9 +3,11 @@ import SwiftUI
 /// "Which pressing is this?" — groove-identity#38.
 ///
 /// Shown whenever more than one release in the library matches, unless there is
-/// certainty about which it is — a track that exists on only one of them. The
-/// amplifier's input and the detector's reading of the medium are hints: they
-/// mark the likely option and say why, but they do not answer.
+/// certainty about which it is: a track that exists on only one of them, or a
+/// medium the detector is sure of (`EditionNoticeCard` then says which pressing
+/// was chosen). In the question, the amplifier's input and the detector's
+/// reading of the medium are hints: they mark the likely option and say why, but
+/// they do not answer.
 ///
 /// Guessing gets the cover, the year and the numbering wrong — the 1977 vinyl
 /// runs A1-A5 / B1-B5 where the 2001 CD runs 1-12.
@@ -79,7 +81,7 @@ struct EditionQuestionCard: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(headline(option))
+                    Text(option.label)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Brand.text)
                     if option.suggested == true {
@@ -108,13 +110,6 @@ struct EditionQuestionCard: View {
         }
         .padding(10)
         .background(Brand.cardElevated, in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private func headline(_ option: EditionOption) -> String {
-        [option.releaseFormat?.nonEmpty?.uppercased(), option.year?.nonEmpty]
-            .compactMap { $0 }
-            .joined(separator: " · ")
-            .nonEmpty ?? "Edition"
     }
 
     /// Leads with where the recognised track sits on this edition. "This track
@@ -149,9 +144,9 @@ struct EditionQuestionPrompt: View {
 
     var body: some View {
         EditionQuestionCard(question: question, onChoose: { option in
-            await messages.attempt { try await model.chooseEdition(option, settings: settings) }
+            await model.chooseEdition(option, settings: settings, messages: messages)
         }, onDismiss: {
-            await messages.attempt { try await model.dismissEditionQuestion(settings: settings) }
+            await model.keepEdition(settings: settings, messages: messages)
         })
     }
 }
@@ -182,5 +177,28 @@ struct EditionQuestionBanner: View {
             .grooveScreenBackground()
             .presentationDetents([.medium, .large])
         }
+    }
+}
+
+/// What the Library says about the pressing playing: the banner that leads to
+/// the open question, else the notice of a pressing Oceano chose by itself.
+struct LibraryEditionBanner: View {
+    /// The release whose screen this is on, which shows it only when that
+    /// release is one of the candidates; nil shows it for any record.
+    var release: LibraryRelease?
+
+    @Environment(NowPlayingModel.self) private var nowPlaying
+
+    var body: some View {
+        if let question = nowPlaying.editionQuestion, concerns(question) {
+            EditionQuestionBanner(question: question)
+        } else if let notice = nowPlaying.editionNotice, concerns(notice) {
+            EditionNoticePrompt(notice: notice)
+        }
+    }
+
+    private func concerns(_ editions: some EditionCandidates) -> Bool {
+        guard let release else { return true }
+        return editions.offers(source: release.source, releaseId: release.releaseId)
     }
 }

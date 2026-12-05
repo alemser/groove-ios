@@ -253,9 +253,7 @@ struct ReleasesView: View {
                     nowPlayingBanner(pb)
                 }
 
-                if let question = nowPlaying.editionQuestion {
-                    EditionQuestionBanner(question: question)
-                }
+                LibraryEditionBanner()
 
                 if model.associationsCount > 0 {
                     associationsBanner

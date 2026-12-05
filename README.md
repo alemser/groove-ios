@@ -12,7 +12,7 @@ the review queue and control the rig — all against your `groove-catalog` serve
 | Tab | What it does | Catalog API |
 |-----|--------------|-------------|
 | **Home** | Now playing (a mini bar opens the full player), catalog session, remote, stylus, what needs review, recognition pause, and a setup checklist on a new board. | `GET /status`, `POST /identity/album-programme/confirm-session`, `GET /rig/remote/layout`, `GET /catalog/stylus`, `PATCH /identity/recognition/settings` (`suspended`) |
-| **Now Playing** (from Home) | Live now-playing with artwork, smooth progress, source/format/confidence badges. Polls while foregrounded. Floats the "which pressing is playing?" question when an album is in the library on more than one release. | `GET /status`, `POST /identity/album-programme/choose-edition`, `…/dismiss-edition-question` |
+| **Now Playing** (from Home) | Live now-playing with artwork, smooth progress, source/format/confidence badges. Polls while foregrounded. Floats the "which pressing is playing?" question when an album is in the library on more than one release; when Oceano chose the pressing by itself, a notice above the player says so, with the other pressings and Keep. | `GET /status`, `POST /identity/album-programme/choose-edition`, `…/dismiss-edition-question` |
 | **Library** | Release grid with the playing pressing marked, review banners, Needs Review (plays to associate, albums to add, enrich jobs to confirm or discard), drag a track onto an album, all releases, add a release by search or barcode, edit or remove a release. | `GET /catalog/releases`, `GET /catalog/library/suggestions`, `GET /catalog/plays/pending-association`, `GET /catalog/tracks/pending-release`, `GET /catalog/identify/search`, `POST /catalog/user-releases/save`, `…/enrich/jobs`, `…/enrich/releases/{id}/confirm`, `DELETE /catalog/library/releases/{source}/{release_id}` |
 | **Track detail** | Artwork, metadata, provider-vs-display names, recent plays, fingerprint count. Edit display title/artist/album + media format, change its release, reset to provider, or delete. | `GET /catalog/tracks/{id}/profile`, `PATCH …/display`, `DELETE …` |
 | **Rig** | Stylus tracking and audio input calibration; behind the Rig switch, the amplifier (model, inputs, profiles, whether the selected input may tell vinyl from digital, remote, equipment), the IR bridge, DeviceLink devices and rules. | `GET/PUT /catalog/stylus`, `/rig/capture/{level,gain,input-level}`, `GET/PATCH /rig/control`, `GET/PATCH /rig/amplifier`, `GET/PATCH /rig/amplifier/format-hint`, `/rig/equipment`, `/rig/remote/layout`, `/rig/backends`, `/rig/sessions/learn`, `/rig/devicelink`, `/rig/rules` |
@@ -24,14 +24,25 @@ the review queue and control the rig — all against your `groove-catalog` serve
 ### Which pressing is playing
 
 Asked whenever more than one release in the library matches, unless the track
-exists on only one of them. The amplifier's input and the detector's reading of
-the medium are **hints**: they mark the likely option and say why, but they do
-not answer — the amplifier reports the input it last commanded, and nothing reads
-it back, so a selector turned by hand leaves it wrong with no way to know.
+exists on only one of them or the detector is sure of the medium (below). In the
+question, the amplifier's input and the detector's reading of the medium are
+**hints**: they mark the likely option and say why, but they do not answer — the
+amplifier reports the input it last commanded, and nothing reads it back, so a
+selector turned by hand leaves it wrong with no way to know.
 
 The card floats over the screen rather than sitting under the transport: until it
 is answered the album shown may be the wrong pressing. "Keep what is showing"
 dismisses it without changing anything, so it is never a dead end.
+
+When the detector is sure of the medium, Oceano chooses the pressing without
+asking, and the app says so (`/status` `edition_notice`): "Playing the VINYL ·
+2016 pressing", the album, and the board's reason as it sends it. The notice
+shows at the top of Now Playing, among the Library grid's banners and on the
+album screen of every release the record could be. It is a statement, not a question: it sits in the screen's own
+flow, scrolls with it and covers nothing. A button per other pressing changes to
+that one (`choose-edition`) and **Keep** accepts the choice
+(`dismiss-edition-question`); either takes the notice away. An open question
+hides it.
 
 A release cannot be saved or published with a track missing its duration, and
 that one is not forceable — the album programme schedules a whole side from

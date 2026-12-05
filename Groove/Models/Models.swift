@@ -575,6 +575,9 @@ struct CatalogStatus: Decodable {
     /// Set when more than one library edition holds the playing track and
     /// nothing settled which pressing it is. See groove-identity#38.
     var editionQuestion: EditionQuestion?
+    /// Set while a pressing the board chose by itself stands, until the owner
+    /// changes it or keeps it. Screens show `shownEditionNotice`.
+    var editionNotice: EditionNotice?
     /// The pressing actually on the platter, once something settled it —
     /// acoustically, from the amplifier's input, or because the operator was
     /// asked and answered.
@@ -586,6 +589,12 @@ struct CatalogStatus: Decodable {
     var playingEdition: PlayingEdition?
     /// The record the owner said goes on next, while the board waits for it.
     var nextRecord: NextRecord?
+
+    /// The notice to show: none while a question is open, because the question
+    /// says nothing is settled and the notice says something is.
+    var shownEditionNotice: EditionNotice? {
+        editionQuestion == nil ? editionNotice : nil
+    }
 
     /// Whether the given edition is the one playing.
     ///
@@ -623,15 +632,40 @@ func sameEdition(_ sourceA: String, _ releaseIdA: String, _ sourceB: String, _ r
     return a.isEmpty || b.isEmpty || a.caseInsensitiveCompare(b) == .orderedSame
 }
 
+/// The releases in the library the record playing could be, as the board
+/// sends them with its question and with the notice of a choice it made.
+protocol EditionCandidates {
+    var artist: String? { get }
+    var album: String? { get }
+    var candidates: [EditionOption] { get }
+}
+
+extension EditionCandidates {
+    /// "Artist — Album", for the card's heading and the banners that lead to it.
+    var albumLabel: String {
+        [artist, album]
+            .compactMap { $0?.nonEmpty }
+            .joined(separator: " — ")
+            .nonEmpty ?? "this album"
+    }
+
+    /// Whether this edition is one of the candidates, so its album screen can
+    /// carry the question or the notice.
+    func offers(source: String, releaseId: String) -> Bool {
+        candidates.contains { sameEdition($0.source, $0.releaseId, source, releaseId) }
+    }
+}
+
 /// An unanswered "which pressing is this?".
 ///
 /// Only reaches the app when nothing settles it: a track that exists on only
-/// one of the editions is resolved silently. The amplifier's input and the
-/// detector's reading of the medium are hints that mark an option as likely;
-/// they never answer. What is left is the case where guessing gets the cover,
-/// the year and the track numbering wrong — the vinyl numbers sides A1-A5 /
-/// B1-B5 where the CD runs 1-12.
-struct EditionQuestion: Decodable, Equatable {
+/// one of the editions is resolved silently, and a medium the detector is sure
+/// of chooses the pressing and says so (`EditionNotice`). In the question, the
+/// amplifier's input and the detector's reading of the medium are hints that
+/// mark an option as likely; they do not answer it. What is left is the case
+/// where guessing gets the cover, the year and the track numbering wrong — the
+/// vinyl numbers sides A1-A5 / B1-B5 where the CD runs 1-12.
+struct EditionQuestion: Decodable, Equatable, EditionCandidates {
     /// How the question is put to the operator, wherever it appears.
     static let heading = "Which pressing is playing?"
 
@@ -645,24 +679,41 @@ struct EditionQuestion: Decodable, Equatable {
     var key: String {
         [artist ?? "", album ?? "", candidates.map(\.releaseId).joined(separator: ",")].joined(separator: "|")
     }
+}
 
-    /// "Artist — Album", for the question's heading and the banners that lead
-    /// to it.
-    var albumLabel: String {
-        [artist, album]
-            .compactMap { $0?.nonEmpty }
-            .joined(separator: " — ")
-            .nonEmpty ?? "this album"
+/// A pressing the board chose without asking, because its detector is sure of
+/// the medium. A choice made for the owner is one the owner can undo: any other
+/// candidate can be chosen instead, or this one kept. Either takes the notice
+/// off `/status`.
+struct EditionNotice: Decodable, Equatable, EditionCandidates {
+    var artist: String?
+    var album: String?
+    /// The edition chosen; it is also one of `candidates`.
+    var source: String
+    var releaseId: String
+    /// Why the board chose it, in the board's own words.
+    var why: String?
+    /// Every release the record could be, the chosen one included.
+    var candidates: [EditionOption]
+
+    /// The chosen edition's entry among the candidates.
+    var chosen: EditionOption? { candidates.first(where: isChosen) }
+
+    /// The pressings the owner can change to: every candidate but the chosen one.
+    var others: [EditionOption] { candidates.filter { !isChosen($0) } }
+
+    private func isChosen(_ option: EditionOption) -> Bool {
+        sameEdition(option.source, option.releaseId, source, releaseId)
     }
 
-    /// Whether this edition is one of the answers, so its album screen can
-    /// carry the question.
-    func offers(source: String, releaseId: String) -> Bool {
-        candidates.contains { sameEdition($0.source, $0.releaseId, source, releaseId) }
+    /// Says which pressing is showing, naming it as the question names its options.
+    var heading: String {
+        chosen?.formatAndYear.map { "Playing the \($0) pressing" } ?? "Oceano chose the pressing playing"
     }
 }
 
-/// One answer the operator can give.
+/// One release the record playing could be: an answer to the question, or a
+/// pressing to change to from the notice.
 struct EditionOption: Decodable, Equatable, Identifiable {
     var source: String
     var releaseId: String
@@ -683,6 +734,18 @@ struct EditionOption: Decodable, Equatable, Identifiable {
     var suggestedWhy: String?
 
     var id: String { source + "/" + releaseId }
+
+    /// What tells this pressing from the others at a glance ("VINYL · 2016");
+    /// nil when the release carries neither a format nor a year.
+    var formatAndYear: String? {
+        [releaseFormat?.nonEmpty?.uppercased(), year?.nonEmpty]
+            .compactMap { $0 }
+            .joined(separator: " · ")
+            .nonEmpty
+    }
+
+    /// The name the pressing goes by wherever it is offered.
+    var label: String { formatAndYear ?? "Edition" }
 }
 
 struct Playback: Decodable {
