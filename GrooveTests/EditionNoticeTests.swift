@@ -82,9 +82,14 @@ final class EditionNoticeTests: XCTestCase {
         }
     }
 
-    func testAChosenPressingWithNeitherFormatNorYearIsStillAnnounced() {
-        let notice = EditionNotice(source: "user", releaseId: "rel-1", candidates: [option()])
-        XCTAssertEqual(notice.heading, "Oceano chose the pressing playing")
+    /// Same words as Android when the chosen pressing has no name to give.
+    func testAChosenPressingWithoutANameIsStillAnnounced() {
+        let neitherFormatNorYear = EditionNotice(source: "user", releaseId: "rel-1", candidates: [option()])
+        XCTAssertEqual(neitherFormatNorYear.heading, "Playing this pressing")
+
+        let notAmongTheCandidates = EditionNotice(source: "user", releaseId: "another",
+                                                  candidates: [option(format: "vinyl", year: "2016")])
+        XCTAssertEqual(notAmongTheCandidates.heading, "Playing this pressing")
     }
 
     /// A release's own screen carries the question or the notice only when it is a candidate.

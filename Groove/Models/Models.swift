@@ -706,9 +706,11 @@ struct EditionNotice: Decodable, Equatable, EditionCandidates {
         sameEdition(option.source, option.releaseId, source, releaseId)
     }
 
-    /// Says which pressing is showing, naming it as the question names its options.
+    /// Says which pressing is showing, naming it as the question names its
+    /// options; unnamed when the chosen one carries neither a format nor a year
+    /// or is not among the candidates.
     var heading: String {
-        chosen?.formatAndYear.map { "Playing the \($0) pressing" } ?? "Oceano chose the pressing playing"
+        chosen?.formatAndYear.map { "Playing the \($0) pressing" } ?? "Playing this pressing"
     }
 }
 
