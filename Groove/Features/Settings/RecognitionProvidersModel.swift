@@ -47,6 +47,11 @@ final class RecognitionProvidersModel {
     }
 
     @discardableResult
+    func setFollowTrackChanges(_ enabled: Bool) async -> Bool {
+        await apply { try await $0.setRecognitionFollowTrackChanges(enabled) }
+    }
+
+    @discardableResult
     func saveChainSettings(chainMode: String, minConfidence: Double) async -> Bool {
         await apply { try await $0.patchRecognitionSettings(chainMode: chainMode, minConfidence: minConfidence) }
     }

@@ -47,6 +47,9 @@ struct BuiltinProviderView: Decodable {
 }
 
 struct RecognitionProvidersState: Decodable {
+    /// What the Follow Skipped Tracks switch does, under it on the Providers screen.
+    static let followTrackChangesHelp = "When you jump to another track in the middle of a song (the CD remote, or moving the needle), Oceano notices that the music no longer matches the title on screen and names the new track in about 20 seconds. Off: the old title stays until that song would have ended. It works for tracks Oceano has already heard in full. If a title ever changes while the same song is still playing, turn this off."
+
     /// When true, recognition is fully paused — groove-identity skips every
     /// acoustic hint, not just the cloud/local chain (that's `offline`,
     /// below). The user-facing "pause recognition" toggle.
@@ -56,6 +59,10 @@ struct RecognitionProvidersState: Decodable {
     /// association flow ("Needs Association" in Library) instead of retrying
     /// through these providers.
     var offline: Bool
+    /// When true, a track skipped or moved mid-way is named again as soon as
+    /// the audio stops matching the title on screen, instead of at that
+    /// track's expected end. Off unless the owner turns it on.
+    var followTrackChanges: Bool
     var cloudStatus: CloudStatus
     var chainMode: String
     var minConfidence: Double

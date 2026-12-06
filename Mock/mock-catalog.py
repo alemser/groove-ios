@@ -162,11 +162,11 @@ def stylus_state():
 def recognition_providers():
     if SETUP:
         # groove-identity before anything is configured: the built-ins listed, off.
-        return {"chain_mode":"first_success","min_confidence":0.6,"offline":False,"suspended":False,
+        return {"chain_mode":"first_success","min_confidence":0.6,"offline":False,"suspended":False,"follow_track_changes":False,
             "cloud_status":"no_provider","custom_providers":[],"builtins":{},
             "chain":[{"id":"acrcloud","display_name":"ACRCloud","enabled":False,"configured":False},
                 {"id":"audd","display_name":"AudD","enabled":False,"configured":False}]}
-    return {"chain_mode":"first_success","min_confidence":0.6,"offline":False,"suspended":False,
+    return {"chain_mode":"first_success","min_confidence":0.6,"offline":False,"suspended":False,"follow_track_changes":False,
         "cloud_status":"on","custom_providers":[],
         "chain":[{"id":"acrcloud","display_name":"ACRCloud","enabled":True,"configured":True},
             {"id":"audd","display_name":"AudD","enabled":True,"configured":False},

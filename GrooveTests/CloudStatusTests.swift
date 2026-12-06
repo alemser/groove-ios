@@ -13,7 +13,7 @@ final class CloudStatusTests: XCTestCase {
         acrcloudConfigured: Bool = true
     ) throws -> RecognitionProvidersState {
         try APIClient.decoder.decode(RecognitionProvidersState.self, from: Data("""
-        {"suspended": false, "offline": \(offline), "cloud_status": "\(cloudStatus)",
+        {"suspended": false, "offline": \(offline), "follow_track_changes": false, "cloud_status": "\(cloudStatus)",
          "chain_mode": "first_success", "min_confidence": 0.6,
          "chain": [{"id": "acrcloud", "display_name": "ACRCloud", "enabled": \(acrcloudEnabled), "configured": \(acrcloudConfigured)},
                    {"id": "audd", "display_name": "AudD", "enabled": false, "configured": false}],
@@ -42,6 +42,16 @@ final class CloudStatusTests: XCTestCase {
         XCTAssertTrue(state.cloudStatus.localOnly)
         XCTAssertTrue(state.cloudStatus.recognitionChosen)
         XCTAssertNil(state.statusLine)
+    }
+
+    /// The Follow Skipped Tracks switch shows what the board says, and its change is sent under the board's key.
+    func testFollowTrackChangesIsReadFromTheBoard() throws {
+        let on = try APIClient.decoder.decode(RecognitionProvidersState.self, from: Data("""
+        {"suspended": false, "offline": false, "follow_track_changes": true, "cloud_status": "offline",
+         "chain_mode": "first_success", "min_confidence": 0.6, "chain": [], "builtins": {}, "custom_providers": []}
+        """.utf8))
+        XCTAssertTrue(on.followTrackChanges)
+        XCTAssertFalse(try providers(cloudStatus: "offline").followTrackChanges)
     }
 
     /// Every board runs the groove-identity that sends it: an answer without it is refused, not guessed.

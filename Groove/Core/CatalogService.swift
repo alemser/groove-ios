@@ -938,6 +938,12 @@ struct CatalogService {
     }
 
     @discardableResult
+    func setRecognitionFollowTrackChanges(_ follow: Bool) async throws -> RecognitionProvidersState {
+        struct Body: Encodable { let followTrackChanges: Bool }
+        return try await api.patch("/identity/recognition/settings", body: Body(followTrackChanges: follow))
+    }
+
+    @discardableResult
     func setRecognitionSuspended(_ suspended: Bool) async throws -> RecognitionProvidersState {
         struct Body: Encodable { let suspended: Bool }
         return try await api.patch("/identity/recognition/settings", body: Body(suspended: suspended))
