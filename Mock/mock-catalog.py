@@ -43,6 +43,9 @@ Scenarios, for checking a screen against what a board does:
       Home's "Finish Setting Up" card asks for both.
   SETUP=enriched  the enrichers are done, the recognition provider is not: the
       card offers only the optional step, with Not Now.
+  OLDER_BOARD=1   a board one release behind the app (v1.0.2): the recognition
+      providers answer has no follow_track_changes, so the Providers screen
+      shows no Follow Skipped Tracks switch.
   UPDATES=unset   board updates (/system/updates, groove-updater's status as
       groove-catalog forwards it): nobody answered "automatic or ask first"
       yet, so the apps ask. Other values: available (ask first, a release with
@@ -74,6 +77,7 @@ NEXT_RECORD = None
 RIG_URL = os.environ.get("RIG_URL", "").rstrip("/")
 WARM_UP = float(os.environ.get("WARM_UP", "0"))
 SETUP = os.environ.get("SETUP", "")
+OLDER_BOARD = os.environ.get("OLDER_BOARD") == "1"
 
 def png(r,g,b):
     w=h=160
@@ -160,6 +164,12 @@ def stylus_state():
         "remaining_hours":487.6,"wear_percent":39.05,"state":"healthy"}}
 
 def recognition_providers():
+    view = current_recognition_providers()
+    if OLDER_BOARD:
+        del view["follow_track_changes"]
+    return view
+
+def current_recognition_providers():
     if SETUP:
         # groove-identity before anything is configured: the built-ins listed, off.
         return {"chain_mode":"first_success","min_confidence":0.6,"offline":False,"suspended":False,"follow_track_changes":False,

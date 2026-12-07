@@ -54,14 +54,22 @@ final class CloudStatusTests: XCTestCase {
         XCTAssertEqual(try providers(cloudStatus: "offline").followTrackChanges, false)
     }
 
-    /// A board on an older release (v1.0.2) sends no `follow_track_changes`. The Providers screen
-    /// still loads, and the nil tells it to leave the switch out.
+    /// A board on an older release sends no `follow_track_changes`. The Providers screen still
+    /// loads, and the nil tells it to leave the switch out. The answer is groove-identity v1.0.2's
+    /// own, with ACRCloud's credentials saved (its handlers, run on 2026-12-07).
     func testABoardWithoutFollowTrackChangesStillLoadsAndOffersNoSwitch() throws {
-        let older = try APIClient.decoder.decode(RecognitionProvidersState.self, from: Data("""
-        {"suspended": false, "offline": false, "cloud_status": "offline",
-         "chain_mode": "first_success", "min_confidence": 0.6, "chain": [], "builtins": {}, "custom_providers": []}
-        """.utf8))
+        let older = try APIClient.decoder.decode(RecognitionProvidersState.self, from: Data(#"""
+        {"suspended":false,"offline":false,"cloud_status":"on","chain_mode":"first_success","min_confidence":0,
+         "fingerprint_window_secs":9,"cloud_window_secs":9,
+         "chain":[{"id":"acrcloud","display_name":"ACRCloud","enabled":true,"configured":true},
+                  {"id":"audd","display_name":"AudD","enabled":false,"configured":false}],
+         "custom_providers":[],
+         "builtins":{"acrcloud":{"name":"acrcloud","enabled":true,"host":"identify-eu-west-1.acrcloud.com",
+                     "api_key":"••••••••",
+                     "api_secret":"••••••••","configured":true}}}
+        """#.utf8))
         XCTAssertNil(older.followTrackChanges)
+        XCTAssertEqual(older.statusLine, "Cloud recognition is on: ACRCloud")
     }
 
     /// Every board runs the groove-identity that sends it: an answer without it is refused, not guessed.
