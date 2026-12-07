@@ -160,20 +160,22 @@ struct RecognitionProvidersScreen: View {
                 }
             }
 
-            Section {
-                Toggle(
-                    "Follow Skipped Tracks",
-                    isOn: Binding(
-                        get: { model.state?.followTrackChanges ?? false },
-                        set: { newValue in Task { await model.setFollowTrackChanges(newValue) } }
+            if let following = model.state?.followTrackChanges {
+                Section {
+                    Toggle(
+                        "Follow Skipped Tracks",
+                        isOn: Binding(
+                            get: { following },
+                            set: { newValue in Task { await model.setFollowTrackChanges(newValue) } }
+                        )
                     )
-                )
-                .tint(Brand.accent)
-            } header: {
-                Text("Advanced")
-            } footer: {
-                Text(RecognitionProvidersState.followTrackChangesHelp)
-                    .foregroundStyle(Brand.muted)
+                    .tint(Brand.accent)
+                } header: {
+                    Text("Advanced")
+                } footer: {
+                    Text(RecognitionProvidersState.followTrackChangesHelp)
+                        .foregroundStyle(Brand.muted)
+                }
             }
         }
         .scrollContentBackground(.hidden)

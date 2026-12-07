@@ -54,6 +54,10 @@ Respond in **Portuguese (pt-BR)**. Code, comments, commit messages, and docs sta
    device credentials) goes on a feature branch, not `main`** — same branch-first + field-test
    discipline as the backend repos, even though this repo has no service to restart. Anything
    that can only be proven by a live device test stays on a branch until that test happens.
+4. **An owner's board can be a release behind the app**, so a field a newer board release added is
+   optional in its model and what depends on it is left out when the board does not send it
+   (`RecognitionProvidersState.followTrackChanges` and its switch). The rule: groove-system
+   `docs/operations.md`, Customer releases.
 
 ## Architecture notes
 

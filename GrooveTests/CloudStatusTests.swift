@@ -50,8 +50,18 @@ final class CloudStatusTests: XCTestCase {
         {"suspended": false, "offline": false, "follow_track_changes": true, "cloud_status": "offline",
          "chain_mode": "first_success", "min_confidence": 0.6, "chain": [], "builtins": {}, "custom_providers": []}
         """.utf8))
-        XCTAssertTrue(on.followTrackChanges)
-        XCTAssertFalse(try providers(cloudStatus: "offline").followTrackChanges)
+        XCTAssertEqual(on.followTrackChanges, true)
+        XCTAssertEqual(try providers(cloudStatus: "offline").followTrackChanges, false)
+    }
+
+    /// A board on an older release (v1.0.2) sends no `follow_track_changes`. The Providers screen
+    /// still loads, and the nil tells it to leave the switch out.
+    func testABoardWithoutFollowTrackChangesStillLoadsAndOffersNoSwitch() throws {
+        let older = try APIClient.decoder.decode(RecognitionProvidersState.self, from: Data("""
+        {"suspended": false, "offline": false, "cloud_status": "offline",
+         "chain_mode": "first_success", "min_confidence": 0.6, "chain": [], "builtins": {}, "custom_providers": []}
+        """.utf8))
+        XCTAssertNil(older.followTrackChanges)
     }
 
     /// Every board runs the groove-identity that sends it: an answer without it is refused, not guessed.

@@ -61,8 +61,10 @@ struct RecognitionProvidersState: Decodable {
     var offline: Bool
     /// When true, a track skipped or moved mid-way is named again as soon as
     /// the audio stops matching the title on screen, instead of at that
-    /// track's expected end. Off unless the owner turns it on.
-    var followTrackChanges: Bool
+    /// track's expected end. Off unless the owner turns it on. Nil on a board
+    /// whose release has no such setting: the Providers screen then leaves the
+    /// switch out.
+    var followTrackChanges: Bool?
     var cloudStatus: CloudStatus
     var chainMode: String
     var minConfidence: Double
