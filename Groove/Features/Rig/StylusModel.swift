@@ -167,12 +167,9 @@ final class StylusModel {
     /// changed since, and the same undo would be refused again.
     func undo(_ undo: StylusUndo) async {
         dropUndo()
-        guard let settings, let messages else { return }
-        do {
-            inventory = try await CatalogService(settings: settings).undoStylus(undo)
-            messages.info(StylusChange.undone)
-        } catch {
-            messages.error(error)
+        _ = await attempt(retry: false) { service in
+            self.inventory = try await service.undoStylus(undo)
+            self.messages?.info(StylusChange.undone)
         }
     }
 
@@ -208,9 +205,12 @@ final class StylusModel {
         }
     }
 
-    private func attempt(_ body: @escaping @MainActor (CatalogService) async throws -> Void) async -> Bool {
+    private func attempt(
+        retry: Bool = true,
+        _ body: @escaping @MainActor (CatalogService) async throws -> Void
+    ) async -> Bool {
         guard let settings, let messages else { return false }
-        return await messages.attempt {
+        return await messages.attempt(retry: retry) {
             try await body(CatalogService(settings: settings))
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } != nil

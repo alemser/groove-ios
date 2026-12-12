@@ -55,13 +55,15 @@ final class MessageCenter {
     }
 
     /// Runs something the person asked for: its result, or nil when it failed. A failure is
-    /// told here, and its Retry runs the same thing again.
+    /// told here, and its Retry runs the same thing again; `retry` false: no Retry, for
+    /// something that would fail the same way again (an undo refused).
     @discardableResult
-    func attempt<T>(_ action: @escaping @MainActor () async throws -> T) async -> T? {
+    func attempt<T>(retry: Bool = true, _ action: @escaping @MainActor () async throws -> T) async -> T? {
         do {
             return try await action()
         } catch {
-            self.error(error, retry: { [weak self] in await self?.attempt(action) })
+            let again: (@MainActor () async -> Void)? = { [weak self] in await self?.attempt(action) }
+            self.error(error, retry: retry ? again : nil)
             return nil
         }
     }
