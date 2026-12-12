@@ -1,6 +1,9 @@
 import Foundation
 
-// MARK: - Stylus (wire models for /catalog/stylus*)
+// MARK: - Stylus (wire models for /catalog/stylus* and /catalog/styli*)
+
+/// How a cartridge is named everywhere: "Ortofon 2M Blue".
+private func stylusName(brand: String, model: String) -> String { "\(brand) \(model)" }
 
 struct StylusCatalogItem: Decodable, Identifiable, Hashable {
     var id: Int64
@@ -12,7 +15,7 @@ struct StylusCatalogItem: Decodable, Identifiable, Hashable {
     var recommendedHours: Int
     var confidence: String
 
-    var displayLabel: String { "\(brand) \(model)" }
+    var displayLabel: String { stylusName(brand: brand, model: model) }
     var hoursLabel: String { "\(stylusProfile) · ~\(recommendedHours)h" }
 }
 
@@ -30,6 +33,31 @@ struct StylusProfile: Decodable {
     var initialUsedHours: Double
     var installedAt: String
     var isCustom: Bool
+    /// Absent from a board a release behind the stylus inventory (CLAUDE.md
+    /// rule 4); every stylus such a board names is the mounted one.
+    var state: StylusLifecycle?
+    var retiredAt: String?
+
+    var lifecycle: StylusLifecycle { state ?? .mounted }
+    var displayName: String { stylusName(brand: brand, model: model) }
+}
+
+/// Where a stylus is, as groove-catalog derives it from the owner's mount
+/// periods (`stylus.Lifecycle`, docs/stylus-policy.md there). Only a mounted
+/// stylus wears. A value a newer catalog adds reads as stored: off the
+/// turntable, its hours kept.
+enum StylusLifecycle: String, UnknownTolerantDecodable {
+    case mounted, stored, retired
+
+    static var unknown: Self { .stored }
+
+    var title: String {
+        switch self {
+        case .mounted: "On the turntable"
+        case .stored: "Stored"
+        case .retired: "Retired"
+        }
+    }
 }
 
 struct StylusMetrics: Decodable {
@@ -57,15 +85,89 @@ enum StylusCondition: String, UnknownTolerantDecodable {
     }
 }
 
+/// `GET /catalog/stylus`: the stylus on the turntable. `active` is false when
+/// none is mounted, whether or not other styli are registered.
 struct StylusState: Decodable {
     var active: Bool
     var profile: StylusProfile?
     var metrics: StylusMetrics
+
+    /// The mounted stylus as an inventory entry, for a board that has no
+    /// inventory (no mount periods known).
+    var mountedEntry: StylusEntry? {
+        profile.map { StylusEntry(profile: $0, metrics: metrics, mounts: []) }
+    }
 }
 
-/// Shared body for both `PUT /catalog/stylus` (register/update) and
-/// `POST /catalog/stylus/replace` — the backend request structs are
-/// field-for-field identical.
+/// `GET /catalog/styli`, and the answer of every inventory write: every
+/// stylus (mounted first, then stored, then retired) and the vinyl heard while
+/// none was mounted.
+struct StylusInventory: Decodable {
+    var styli: [StylusEntry]
+    var unattributed: StylusUnattributed
+
+    var mounted: StylusEntry? { styli.first { $0.profile.lifecycle == .mounted } }
+    var others: [StylusEntry] { styli.filter { $0.profile.lifecycle != .mounted } }
+
+    func entry(_ id: Int64) -> StylusEntry? { styli.first { $0.id == id } }
+}
+
+struct StylusEntry: Decodable, Identifiable {
+    var profile: StylusProfile
+    var metrics: StylusMetrics
+    /// Newest first.
+    var mounts: [StylusMountPeriod]
+
+    var id: Int64 { profile.id }
+
+    /// How a stylus is offered for vinyl heard with no stylus on: two of the
+    /// same model read apart by their hours. Every stylus is offered, retired
+    /// ones too (the gap may predate the retirement); the catalog refuses, with
+    /// its reason, an open gap given to a retired one.
+    var pickerLabel: String {
+        let hours = Format.hours(metrics.stylusHoursTotal)
+        if profile.lifecycle == .retired {
+            return "\(profile.displayName) (\(hours), retired)"
+        }
+        return "\(profile.displayName) (\(hours))"
+    }
+
+    /// "120 h of 800 h · 15% worn"; for a retired one "retired Dec 3, 2026 · 812 h of 800 h".
+    var usageLine: String {
+        let hours = "\(Format.hours(metrics.stylusHoursTotal)) of \(profile.lifetimeHours.formatted()) h"
+        if profile.lifecycle == .retired {
+            return "retired \(Format.day(profile.retiredAt)) · \(hours)"
+        }
+        return "\(hours) · \(Int(metrics.wearPercent.rounded()))% worn"
+    }
+
+    /// Only a stylus that never wore vinyl can be deleted; one with hours is retired.
+    var canDelete: Bool { metrics.vinylHoursSinceInstall == 0 }
+}
+
+/// One period a stylus was on the turntable. No `unmountedAt`: still on.
+struct StylusMountPeriod: Decodable, Identifiable {
+    var id: Int64
+    var mountedAt: String
+    var unmountedAt: String?
+    var vinylHours: Double
+}
+
+struct StylusUnattributed: Decodable {
+    var vinylHours: Double
+    var gaps: [StylusGap]
+}
+
+/// Vinyl heard while no stylus was mounted. No `to`: no stylus is on now.
+struct StylusGap: Decodable, Hashable {
+    var from: String
+    var to: String?
+    var vinylHours: Double
+}
+
+/// A stylus's model: the body of `PUT /catalog/stylus`,
+/// `POST /catalog/stylus/replace` and `PUT /catalog/styli/{id}`
+/// (groove-catalog's `StylusRequest`).
 struct StylusSaveRequest: Encodable {
     var catalogId: Int64?
     var brand: String?
@@ -74,4 +176,41 @@ struct StylusSaveRequest: Encodable {
     var lifetimeHours: Int?
     var initialUsedHours: Double?
     var isNew: Bool?
+}
+
+/// `POST /catalog/styli`: a stylus's model, and whether it goes on the
+/// turntable now (the one there now is stored) or is stored.
+struct StylusRegisterRequest: Encodable {
+    var stylus: StylusSaveRequest
+    var mount: Bool
+
+    private enum CodingKeys: String, CodingKey { case mount }
+
+    func encode(to encoder: Encoder) throws {
+        try stylus.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(mount, forKey: .mount)
+    }
+}
+
+/// The optional body of mount, unmount and retire: when it happened
+/// (`Format.wire`); absent means now.
+struct StylusAtRequest: Encodable {
+    var at: String?
+}
+
+/// A mount period's dates (`Format.wire`). No `unmountedAt`, on an edit: still on.
+struct StylusPeriodRequest: Encodable {
+    var mountedAt: String
+    var unmountedAt: String?
+
+    init(from: Date, to: Date?) {
+        mountedAt = Format.wire(from)
+        unmountedAt = to.map(Format.wire)
+    }
+}
+
+/// A lifecycle move on one stylus: the last segment of `POST /catalog/styli/{id}/…`.
+enum StylusAction: String {
+    case mount, unmount, retire, unretire
 }

@@ -10,6 +10,7 @@ struct HiFiView: View {
 
     @State private var stylus: StylusState?
     @State private var stylusUnavailable = false
+    @State private var styliRegistered: Bool?
     @State private var remote = RemoteControlModel()
 
     var body: some View {
@@ -20,7 +21,7 @@ struct HiFiView: View {
                     NavigationLink {
                         StylusView()
                     } label: {
-                        StylusCard(state: stylus, unavailable: stylusUnavailable)
+                        StylusCard(state: stylus, styliRegistered: styliRegistered, unavailable: stylusUnavailable)
                     }
                 } header: {
                     Text("Stylus")
@@ -60,9 +61,11 @@ struct HiFiView: View {
 
     private func loadStylus() async {
         guard settings.isConfigured else { return }
+        let service = CatalogService(settings: settings)
         do {
-            stylus = try await CatalogService(settings: settings).stylusState()
+            stylus = try await service.stylusState()
             stylusUnavailable = false
+            styliRegistered = (try? await service.stylusInventory()).map { !$0.styli.isEmpty } ?? styliRegistered
         } catch {
             stylusUnavailable = stylus == nil
         }
@@ -70,9 +73,12 @@ struct HiFiView: View {
 }
 
 /// The stylus at a glance: the wear ring, the cartridge, the hours left and
-/// its condition. Before a cartridge is set up, an invitation to add one.
+/// its condition. With styli registered but none on the turntable, that no
+/// stylus is on; before any is set up, an invitation to add one.
 private struct StylusCard: View {
     let state: StylusState?
+    /// From the inventory; nil on a board without one.
+    let styliRegistered: Bool?
     let unavailable: Bool
 
     var body: some View {
@@ -82,10 +88,10 @@ private struct StylusCard: View {
                 WearRing(percent: m.wearPercent, color: m.state.color, compact: true)
                     .frame(width: 76, height: 76)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(profile.brand) \(profile.model)")
+                    Text(profile.displayName)
                         .font(.headline)
                         .foregroundStyle(Brand.text)
-                    Text(String(format: "%.0f h left of %@ h", m.remainingHours, profile.lifetimeHours.formatted()))
+                    Text("\(Format.hours(m.remainingHours, fractionDigits: 0)) left of \(profile.lifetimeHours.formatted()) h")
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(Brand.muted)
                     Text(m.state.title)
@@ -94,6 +100,13 @@ private struct StylusCard: View {
                 }
             }
             .padding(.vertical, 8)
+        } else if state != nil, styliRegistered == true {
+            IconRow(
+                title: "No Stylus on the Turntable",
+                subtitle: "Records played now count toward no stylus",
+                icon: "record.circle",
+                tint: Brand.warn
+            )
         } else if state != nil {
             IconRow(
                 title: "Add Your Cartridge",

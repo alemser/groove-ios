@@ -347,7 +347,7 @@ struct HomeView: View {
             } label: {
                 if let profile = stylusState?.profile {
                     IconRow(
-                        title: "\(profile.brand) \(profile.model)",
+                        title: profile.displayName,
                         subtitle: "\(Int((stylusState?.metrics.wearPercent ?? 0).rounded()))% worn",
                         icon: "gauge.with.dots.needle.33percent",
                         tint: Brand.gold,

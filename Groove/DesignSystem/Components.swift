@@ -67,6 +67,19 @@ extension View {
     }
 }
 
+// MARK: - Presenting over an optional
+
+extension Binding {
+    /// True while the optional holds something; a dialog dismissed clears it.
+    /// Presents a confirmation or alert about the value it holds.
+    func isPresent<Wrapped>() -> Binding<Bool> where Value == Wrapped? {
+        Binding<Bool>(
+            get: { wrappedValue != nil },
+            set: { if !$0 { wrappedValue = nil } }
+        )
+    }
+}
+
 // MARK: - Badge
 
 /// Small pill used for source, status, and format tags.

@@ -25,7 +25,7 @@ struct BackupSection: View {
                 }
                 .confirmationDialog(
                     "Restore this backup?",
-                    isPresented: Binding(get: { model.pending != nil }, set: { if !$0 { model.pending = nil } }),
+                    isPresented: $model.pending.isPresent(),
                     titleVisibility: .visible,
                     presenting: model.pending
                 ) { pending in

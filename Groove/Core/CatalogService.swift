@@ -559,6 +559,42 @@ struct CatalogService {
         try await api.post("/catalog/stylus/replace", body: req)
     }
 
+    // Every inventory write answers with the whole inventory (groove-catalog
+    // docs/stylus-policy.md); a refusal is a 400 with its reason.
+
+    func stylusInventory() async throws -> StylusInventory {
+        try await api.get("/catalog/styli")
+    }
+
+    func registerStylus(_ req: StylusRegisterRequest) async throws -> StylusInventory {
+        try await api.post("/catalog/styli", body: req)
+    }
+
+    func updateStylus(id: Int64, _ req: StylusSaveRequest) async throws -> StylusInventory {
+        try await api.put("/catalog/styli/\(id)", body: req)
+    }
+
+    func deleteStylus(id: Int64) async throws -> StylusInventory {
+        try await api.delete("/catalog/styli/\(id)", as: StylusInventory.self)
+    }
+
+    /// `mount`, `unmount`, `retire` or `unretire`; `at` nil is now.
+    func stylusAction(id: Int64, _ action: StylusAction, at: Date? = nil) async throws -> StylusInventory {
+        try await api.post("/catalog/styli/\(id)/\(action.rawValue)", body: StylusAtRequest(at: at.map(Format.wire)))
+    }
+
+    func addStylusMount(id: Int64, from: Date, to: Date) async throws -> StylusInventory {
+        try await api.post("/catalog/styli/\(id)/mounts", body: StylusPeriodRequest(from: from, to: to))
+    }
+
+    func editStylusMount(id: Int64, mountId: Int64, from: Date, to: Date?) async throws -> StylusInventory {
+        try await api.put("/catalog/styli/\(id)/mounts/\(mountId)", body: StylusPeriodRequest(from: from, to: to))
+    }
+
+    func deleteStylusMount(id: Int64, mountId: Int64) async throws -> StylusInventory {
+        try await api.delete("/catalog/styli/\(id)/mounts/\(mountId)", as: StylusInventory.self)
+    }
+
     // MARK: Rig (amplifier, equipment, remote — proxied to groove-rig via `/rig/*`)
 
     func rigStatus() async throws -> RigSnapshot {

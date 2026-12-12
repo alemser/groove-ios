@@ -118,7 +118,7 @@ struct AllReleasesView: View {
             }
             .confirmationDialog(
                 deleteConfirmTitle,
-                isPresented: Binding(get: { deletingRelease != nil }, set: { if !$0 { deletingRelease = nil } }),
+                isPresented: $deletingRelease.isPresent(),
                 titleVisibility: .visible
             ) {
                 Button("Remove", role: .destructive) {

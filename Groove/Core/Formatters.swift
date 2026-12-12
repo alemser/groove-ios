@@ -45,6 +45,24 @@ enum Format {
         return date.formatted(date: .abbreviated, time: .shortened)
     }
 
+    /// The day alone, "Dec 3, 2026", for a wire timestamp.
+    static func day(_ raw: String?) -> String {
+        guard let date = date(raw) else { return "—" }
+        return date.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    /// A moment as the catalog takes it: RFC3339 in UTC.
+    static func wire(_ date: Date) -> String {
+        isoPlain.string(from: date)
+    }
+
+    /// Stylus hours: to a tenth, "312.4 h", in the usage lines, history and
+    /// gaps, as the Studio shows them; whole, "312 h", in the big stats and
+    /// the Hi-Fi card (`fractionDigits: 0`).
+    static func hours(_ value: Double, fractionDigits: Int = 1) -> String {
+        "\(value.formatted(.number.precision(.fractionLength(0...fractionDigits)))) h"
+    }
+
     /// Time only for today ("18:07"), date and time otherwise; nil for no date.
     static func clockTime(_ raw: String?) -> String? {
         guard let date = date(raw) else { return nil }

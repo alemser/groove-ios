@@ -22,6 +22,10 @@ PUT /identity/album-programme/next-record ("Play Next") arms the release as the
 next record and /status carries next_record until DELETE; with a record
 playing (no IDLE=1) it answers 409, as groove-identity does.
 
+The stylus inventory (/catalog/styli) starts with one stylus mounted, two
+stored (one never used, so it can be deleted), one retired and one stretch of
+vinyl heard with no stylus on; every write changes it until the mock restarts.
+
 RIG_URL=http://127.0.0.1:7099 sends /rig/* (but /rig/capture/*) to a groove-rig
 running there instead of the canned rig answers, as groove-catalog does: a
 local groove-rig with a fake DeviceLink bridge shows the DeviceLink screens.
@@ -156,12 +160,167 @@ def edition_notice():
         "why": "the detector hears vinyl, which rules out every other release"})
     return n
 
+# The stylus inventory (groove-catalog docs/stylus-policy.md): the owner's mount
+# periods decide which stylus wore what; vinyl heard with none on is a gap. Here
+# each period and gap carries its hours, and the writes move them around.
+STYLI = [
+    {"id":3,"catalog_id":9,"brand":"Ortofon","model":"2M Blue","stylus_profile":"Nude Elliptical",
+     "lifetime_hours":800,"initial_used_hours":0,"installed_at":"2026-05-01T10:00:00Z","is_custom":False,
+     "retired_at":None,"mounts":[
+        {"id":4,"mounted_at":"2026-11-20T09:00:00Z","unmounted_at":None,"vinyl_hours":92.4},
+        {"id":3,"mounted_at":"2026-05-01T10:00:00Z","unmounted_at":"2026-11-10T18:00:00Z","vinyl_hours":220}]},
+    {"id":4,"catalog_id":9,"brand":"Ortofon","model":"2M Blue","stylus_profile":"Nude Elliptical",
+     "lifetime_hours":800,"initial_used_hours":0,"installed_at":"2026-12-01T10:00:00Z","is_custom":False,
+     "retired_at":None,"mounts":[]},
+    {"id":2,"catalog_id":2,"brand":"Denon","model":"DL-103","stylus_profile":"Conical",
+     "lifetime_hours":500,"initial_used_hours":12,"installed_at":"2026-03-01T10:00:00Z","is_custom":False,
+     "retired_at":None,"mounts":[
+        {"id":2,"mounted_at":"2026-03-01T10:00:00Z","unmounted_at":"2026-05-01T10:00:00Z","vinyl_hours":41.5}]},
+    {"id":1,"catalog_id":6,"brand":"Audio-Technica","model":"AT-VM95ML","stylus_profile":"MicroLine",
+     "lifetime_hours":1000,"initial_used_hours":0,"installed_at":"2025-06-01T10:00:00Z","is_custom":False,
+     "retired_at":"2026-03-01T10:00:00Z","mounts":[
+        {"id":1,"mounted_at":"2025-06-01T10:00:00Z","unmounted_at":"2026-03-01T10:00:00Z","vinyl_hours":1012}]},
+]
+STYLUS_GAPS = [{"from":"2026-11-10T18:00:00Z","to":"2026-11-20T09:00:00Z","vinyl_hours":2.5}]
+STYLUS_IDS = {"stylus":4,"mount":4}
+LIFECYCLE_ORDER = {"mounted":0,"stored":1,"retired":2}
+
+def next_stylus_id(kind):
+    STYLUS_IDS[kind] += 1; return STYLUS_IDS[kind]
+
+def stylus_lifecycle(s):
+    if any(m["unmounted_at"] is None for m in s["mounts"]): return "mounted"
+    return "retired" if s["retired_at"] else "stored"
+
+def stylus_metrics(s):
+    vinyl = sum(m["vinyl_hours"] for m in s["mounts"])
+    total = s["initial_used_hours"] + vinyl
+    wear = min(total * 100 / s["lifetime_hours"], 999) if s["lifetime_hours"] else 0
+    state = "overdue" if wear > 100 else "soon" if wear >= 90 else "plan" if wear >= 70 else "healthy"
+    return {"vinyl_hours_since_install":round(vinyl,2),"stylus_hours_total":round(total,2),
+        "remaining_hours":round(max(s["lifetime_hours"] - total, 0),2),"wear_percent":round(wear,2),"state":state}
+
+def stylus_entry(s):
+    profile = {k: v for k, v in s.items() if k not in ("mounts", "retired_at")}
+    profile["state"] = stylus_lifecycle(s)
+    if s["retired_at"]: profile["retired_at"] = s["retired_at"]
+    mounts = [{k: v for k, v in m.items() if v is not None} for m in sorted(s["mounts"], key=lambda m: m["mounted_at"], reverse=True)]
+    return {"profile":profile,"metrics":stylus_metrics(s),"mounts":mounts}
+
+def stylus_inventory():
+    styli = sorted(STYLI, key=lambda s: (LIFECYCLE_ORDER[stylus_lifecycle(s)], -s["id"]))
+    return {"styli":[stylus_entry(s) for s in styli],
+        "unattributed":{"vinyl_hours":round(sum(g["vinyl_hours"] for g in STYLUS_GAPS),2),
+            "gaps":[{k: v for k, v in g.items() if v is not None} for g in STYLUS_GAPS]}}
+
+def mounted_stylus():
+    return next((s for s in STYLI if stylus_lifecycle(s) == "mounted"), None)
+
 def stylus_state():
-    return {"active":True,"profile":{"id":1,"catalog_id":9,"brand":"Ortofon","model":"2M Blue",
-        "stylus_profile":"Nude Elliptical","lifetime_hours":800,"initial_used_hours":0,
-        "installed_at":"2026-05-01T10:00:00Z","is_custom":False},
-        "metrics":{"vinyl_hours_since_install":312.4,"stylus_hours_total":312.4,
-        "remaining_hours":487.6,"wear_percent":39.05,"state":"healthy"}}
+    s = mounted_stylus()
+    if not s:
+        return {"active":False,"metrics":{"vinyl_hours_since_install":0,"stylus_hours_total":0,
+            "remaining_hours":0,"wear_percent":0,"state":"healthy"}}
+    e = stylus_entry(s)
+    return {"active":True,"profile":e["profile"],"metrics":e["metrics"]}
+
+def stylus_model(s, body):
+    """A StylusRequest's model fields onto a stylus: a catalog_id, or brand/model/profile/lifetime."""
+    item = next((i for i in stylus_catalog()["items"] if i["id"] == body.get("catalog_id")), None)
+    if item:
+        s.update(catalog_id=item["id"], brand=item["brand"], model=item["model"],
+            stylus_profile=item["stylus_profile"], lifetime_hours=item["recommended_hours"], is_custom=False)
+    elif body.get("brand") or body.get("model"):
+        s.update(catalog_id=None, brand=body.get("brand",""), model=body.get("model",""),
+            stylus_profile=body.get("stylus_profile",""), lifetime_hours=int(body.get("lifetime_hours") or 0), is_custom=True)
+    if not s.get("brand"): return "a catalog_id, or brand and model, is required"
+    s["initial_used_hours"] = 0 if body.get("is_new", True) else float(body.get("initial_used_hours") or 0)
+    return None
+
+def stylus_new(body, like=None):
+    s = dict(like or {}, id=next_stylus_id("stylus"), installed_at=now_utc(), retired_at=None, mounts=[])
+    err = stylus_model(s, body)
+    return (None, err) if err else (s, None)
+
+def stylus_take_gap(frm, to):
+    """The hours of the gap a period now covers, taken out of the unattributed vinyl."""
+    gap = next((g for g in STYLUS_GAPS if g["from"] == frm and g.get("to") == to), None)
+    if not gap: return 0
+    STYLUS_GAPS.remove(gap); return gap["vinyl_hours"]
+
+def stylus_mount(s, at):
+    if s["retired_at"]: return "a retired stylus can't be mounted: restore it first"
+    if stylus_lifecycle(s) == "mounted": return "stylus is already mounted"
+    current = mounted_stylus()
+    if current: stylus_unmount(current, at)
+    s["mounts"].append({"id":next_stylus_id("mount"),"mounted_at":at,"unmounted_at":None,"vinyl_hours":stylus_take_gap(at, None)})
+    return None
+
+def stylus_unmount(s, at):
+    open_ = next((m for m in s["mounts"] if m["unmounted_at"] is None), None)
+    if not open_: return "stylus is not mounted"
+    open_["unmounted_at"] = at
+    return None
+
+def stylus_route(method, path, body):
+    """(status code, answer) for a /catalog/stylus* or /catalog/styli* request; None for any other path."""
+    if path == "/catalog/stylus/catalog" and method == "GET": return 200, stylus_catalog()
+    if path == "/catalog/stylus":
+        if method == "GET": return 200, stylus_state()
+        if method == "PUT":
+            s = mounted_stylus()
+            if s:
+                err = stylus_model(s, body)
+            else:
+                s, err = stylus_new(body)
+                if s: STYLI.append(s); stylus_mount(s, now_utc())
+            return (400, {"error": err}) if err else (200, stylus_state())
+    if path == "/catalog/stylus/replace" and method == "POST":
+        old = mounted_stylus()
+        if not old: return 400, {"error": "no stylus mounted"}
+        s, err = stylus_new(body, like={k: v for k, v in old.items() if k not in ("id", "mounts")})
+        if err: return 400, {"error": err}
+        now = now_utc(); stylus_unmount(old, now); old["retired_at"] = now
+        STYLI.append(s); stylus_mount(s, now)
+        return 200, stylus_state()
+    if path == "/catalog/styli":
+        if method == "GET": return 200, stylus_inventory()
+        if method == "POST":
+            s, err = stylus_new(body)
+            if err: return 400, {"error": err}
+            STYLI.append(s)
+            if body.get("mount"): stylus_mount(s, body.get("at") or now_utc())
+            return 200, stylus_inventory()
+    m = re.match(r"/catalog/styli/(\d+)(?:/(mount|unmount|retire|unretire|mounts)(?:/(\d+))?)?$", path)
+    if not m: return None
+    s = next((x for x in STYLI if x["id"] == int(m.group(1))), None)
+    if not s: return 404, {"error": "stylus not found"}
+    action, at = m.group(2), body.get("at") or now_utc()
+    err = None
+    if action is None and method == "PUT": err = stylus_model(s, body)
+    elif action is None and method == "DELETE":
+        if stylus_metrics(s)["vinyl_hours_since_install"] > 0: err = "stylus has vinyl hours: retire it instead"
+        else: STYLI.remove(s)
+    elif action == "mount": err = stylus_mount(s, at)
+    elif action == "unmount": err = stylus_unmount(s, at)
+    elif action == "retire":
+        if stylus_lifecycle(s) == "mounted": stylus_unmount(s, at)
+        s["retired_at"] = at
+    elif action == "unretire": s["retired_at"] = None
+    elif action == "mounts" and m.group(3) is None and method == "POST":
+        if not body.get("mounted_at") or not body.get("unmounted_at"): err = "mounted_at and unmounted_at are required"
+        else: s["mounts"].append({"id":next_stylus_id("mount"),"mounted_at":body["mounted_at"],
+            "unmounted_at":body["unmounted_at"],"vinyl_hours":stylus_take_gap(body["mounted_at"], body["unmounted_at"])})
+    elif action == "mounts" and m.group(3):
+        period = next((p for p in s["mounts"] if p["id"] == int(m.group(3))), None)
+        if not period: return 404, {"error": "mount period not found"}
+        if method == "PUT": period.update(mounted_at=body.get("mounted_at"), unmounted_at=body.get("unmounted_at"))
+        elif method == "DELETE":
+            s["mounts"].remove(period)
+            # Its vinyl counts toward no stylus again.
+            STYLUS_GAPS.append({"from":period["mounted_at"],"to":period["unmounted_at"],"vinyl_hours":period["vinyl_hours"]})
+    else: return 404, {"error": "not found"}
+    return (400, {"error": err}) if err else (200, stylus_inventory())
 
 def recognition_providers():
     view = current_recognition_providers()
@@ -482,6 +641,13 @@ class H(http.server.BaseHTTPRequestHandler):
         body = self._body() if self.command in ("POST", "PUT") else {}
         code, answer = update_route(self.command, path, body)
         self._json(answer, code); return True
+    def _stylus(self):
+        """Answers a stylus request (stylus_route); False for any other path."""
+        if not urlparse(self.path).path.startswith(("/catalog/stylus", "/catalog/styli")): return False
+        body =self._body() if self.command in ("POST", "PUT") else {}
+        routed = stylus_route(self.command, urlparse(self.path).path, body)
+        if routed is None: return False
+        self._json(routed[1], routed[0]); return True
     def _logs(self):
         """GET /system/logs: groove-updater's support log, a gzip file; the updater's
         absence answers as on /system/updates (UPDATES=off 503)."""
@@ -532,6 +698,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self._rig_proxied(): return
         if self._updates(): return
+        if self._stylus(): return
         if self._logs(): return
         if self._backup(): return
         p=urlparse(self.path); path=p.path
@@ -610,10 +777,6 @@ class H(http.server.BaseHTTPRequestHandler):
                 {"id":"musicbrainz","display_name":"MusicBrainz","enabled":True,"configured":True},
                 {"id":"discogs","display_name":"Discogs","enabled":True,"configured":True},
                 {"id":"itunes","display_name":"iTunes","enabled":False,"configured":False}]})
-        if path=="/catalog/stylus":
-            return self._json(stylus_state())
-        if path=="/catalog/stylus/catalog":
-            return self._json(stylus_catalog())
         if path=="/rig/status":
             return self._json(rig_status())
         if path=="/rig/equipment":
@@ -631,9 +794,9 @@ class H(http.server.BaseHTTPRequestHandler):
         if self._failing(): return
         if self._rig_proxied(): return
         if self._updates(): return
+        if self._stylus(): return
         if self._backup(): return
         global EDITION_QUESTION_OPEN, EDITION_NOTICE_STANDS
-        if self.path=="/catalog/stylus/replace": return self._json(stylus_state())
         if self.path=="/catalog/user-releases/prefill-from-search": return self._json(prefill(self._body()))
         if self.path in ("/identity/album-programme/choose-edition", "/identity/album-programme/dismiss-edition-question"):
             EDITION_QUESTION_OPEN = EDITION_NOTICE_STANDS = False
@@ -680,7 +843,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if self._failing(): return
         if self._rig_proxied(): return
         if self._updates(): return
-        if self.path=="/catalog/stylus": return self._json(stylus_state())
+        if self._stylus(): return
         if self.path=="/rig/capture/input-level":
             to=self._body().get("input_level","fixed"); frm=CAPTURE["input_level"]
             restored=False
@@ -724,6 +887,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if self._failing(): return
         if self._rig_proxied(): return
         if self._updates(): return
+        if self._stylus(): return
         if self.path=="/identity/album-programme/next-record":
             global NEXT_RECORD
             NEXT_RECORD = None

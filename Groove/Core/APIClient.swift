@@ -125,7 +125,8 @@ struct APIClient {
     /// on a search the board is still finishing. Same value in Android.
     static let providerSearchTimeout: TimeInterval = 40
 
-    private static let encoder: JSONEncoder = {
+    /// How every request body is encoded, test fixtures included.
+    static let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.keyEncodingStrategy = .convertToSnakeCase
         return e

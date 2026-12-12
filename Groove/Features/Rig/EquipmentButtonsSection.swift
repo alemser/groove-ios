@@ -94,7 +94,7 @@ struct EquipmentButtonsSection: View {
                  : "Tap a learned button to send it, an unlearned one to teach it. Touch and hold for more.")
                 .foregroundStyle(Brand.muted)
         }
-        .alert("Rename Button", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+        .alert("Rename Button", isPresented: $renaming.isPresent()) {
             TextField("Name", text: $renameText)
             Button("Save") {
                 if let row = renaming {
