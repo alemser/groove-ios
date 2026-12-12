@@ -587,8 +587,8 @@ struct CatalogService {
         try await api.post("/catalog/styli/\(id)/mounts", body: StylusPeriodRequest(from: from, to: to))
     }
 
-    func editStylusMount(id: Int64, mountId: Int64, from: Date, to: Date?) async throws -> StylusInventory {
-        try await api.put("/catalog/styli/\(id)/mounts/\(mountId)", body: StylusPeriodRequest(from: from, to: to))
+    func editStylusMount(id: Int64, mountId: Int64, _ req: StylusPeriodRequest) async throws -> StylusInventory {
+        try await api.put("/catalog/styli/\(id)/mounts/\(mountId)", body: req)
     }
 
     func deleteStylusMount(id: Int64, mountId: Int64) async throws -> StylusInventory {

@@ -58,7 +58,7 @@ struct StylusHistoryView: View {
             case .add:
                 StylusPeriodSheet(
                     title: "Add a Past Period",
-                    from: Date().addingTimeInterval(-86_400),
+                    from: Date().addingTimeInterval(-stylusEarlierDefault),
                     to: Date()
                 ) { from, to in
                     await model.addPeriod(id: stylusID, from: from, to: to ?? Date())
@@ -67,9 +67,10 @@ struct StylusHistoryView: View {
                 StylusPeriodSheet(
                     title: "Edit Period",
                     from: Format.date(period.mountedAt) ?? Date(),
-                    to: period.unmountedAt == nil ? nil : (Format.date(period.unmountedAt) ?? Date())
+                    to: period.unmountedAt == nil ? nil : (Format.date(period.unmountedAt) ?? Date()),
+                    requiresChange: true
                 ) { from, to in
-                    await model.editPeriod(id: stylusID, mountId: period.id, from: from, to: to)
+                    await model.editPeriod(id: stylusID, period, from: from, to: to)
                 }
             }
         }

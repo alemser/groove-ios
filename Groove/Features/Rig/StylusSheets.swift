@@ -40,6 +40,11 @@ struct StylusSheet<Content: View>: View {
     }
 }
 
+/// Chosen: how far back an "earlier" moment starts, in the "when?" sheet and
+/// for a new past period: an hour, already in the past and a few turns of the
+/// picker from most corrections the same day. Same value in groove-android.
+let stylusEarlierDefault: TimeInterval = 60 * 60
+
 /// A stylus move that asks when it happened: now, or an earlier moment the
 /// owner forgot to register (a swap made yesterday).
 struct StylusWhenAsk: Identifiable {
@@ -57,7 +62,7 @@ struct StylusWhenSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var earlier = false
-    @State private var at = Date()
+    @State private var at = Date().addingTimeInterval(-stylusEarlierDefault)
     @State private var isSaving = false
 
     var body: some View {
@@ -94,12 +99,14 @@ struct StylusWhenSheet: View {
 }
 
 /// One period a stylus was on the turntable: a new past one, or one being
-/// corrected. An open period (still on) keeps no end.
+/// corrected. An open period (still on) keeps no end. A correction saves only
+/// once something was changed.
 struct StylusPeriodSheet: View {
     let title: String
     let from: Date
     /// Nil: the period is open, the stylus still on.
     let to: Date?
+    var requiresChange = false
     let save: (_ from: Date, _ to: Date?) async -> Bool
 
     @State private var fromValue = Date()
@@ -108,7 +115,7 @@ struct StylusPeriodSheet: View {
     var body: some View {
         StylusSheet(
             title: title,
-            canSave: to == nil || toValue > fromValue,
+            canSave: (to == nil || toValue > fromValue) && (!requiresChange || changed),
             save: { await save(fromValue, to == nil ? nil : toValue) }
         ) {
             Section {
@@ -129,4 +136,6 @@ struct StylusPeriodSheet: View {
             toValue = to ?? Date()
         }
     }
+
+    private var changed: Bool { fromValue != from || (to.map { toValue != $0 } ?? false) }
 }

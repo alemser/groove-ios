@@ -141,6 +141,14 @@ struct StylusEntry: Decodable, Identifiable {
         return "\(hours) · \(Int(metrics.wearPercent.rounded()))% worn"
     }
 
+    /// When the stylus went on the turntable: the start of its open period. A
+    /// board without the inventory (no `state`) sends no periods; its stylus
+    /// went on when it was installed. Nil for a stylus not on the turntable.
+    var mountedSince: String? {
+        guard profile.state != nil else { return profile.installedAt }
+        return mounts.first { $0.unmountedAt == nil }?.mountedAt
+    }
+
     /// Only a stylus that never wore vinyl can be deleted; one with hours is retired.
     var canDelete: Bool { metrics.vinylHoursSinceInstall == 0 }
 }
@@ -207,6 +215,20 @@ struct StylusPeriodRequest: Encodable {
     init(from: Date, to: Date?) {
         mountedAt = Format.wire(from)
         unmountedAt = to.map(Format.wire)
+    }
+
+    /// A period corrected: a moment the owner left as it was goes back exactly
+    /// as the catalog sent it, since the picker shows minutes and rounding a
+    /// swap's seconds away would make two periods overlap (the Studio's
+    /// `editedInput`). Only a changed moment is re-encoded.
+    init(editing period: StylusMountPeriod, from: Date, to: Date?) {
+        mountedAt = Self.edited(period.mountedAt, from)
+        unmountedAt = to.map { Self.edited(period.unmountedAt, $0) }
+    }
+
+    private static func edited(_ original: String?, _ value: Date) -> String {
+        if let original, Format.date(original) == value { return original }
+        return Format.wire(value)
     }
 }
 

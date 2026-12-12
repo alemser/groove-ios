@@ -70,6 +70,8 @@ final class SupportLogTests: XCTestCase {
 final class StubProtocol: URLProtocol {
     static let host = "oceano.test"
     nonisolated(unsafe) static var answer: (status: Int, headers: [String: String], body: Data)?
+    /// An answer for one path, ahead of `answer`: a screen that reads several routes at once.
+    nonisolated(unsafe) static var answers: [String: (status: Int, headers: [String: String], body: Data)] = [:]
     nonisolated(unsafe) static var lastPath: String?
     nonisolated(unsafe) static var lastMethod: String?
     nonisolated(unsafe) static var lastContentType: String?
@@ -115,6 +117,7 @@ final class StubProtocol: URLProtocol {
 
     static func reset() {
         answer = nil
+        answers = [:]
         lastPath = nil
         lastMethod = nil
         lastContentType = nil
@@ -133,7 +136,7 @@ final class StubProtocol: URLProtocol {
         Self.lastBody = request.httpBody ?? request.httpBodyStream.map(Self.read)
         Self.requestCount += 1
         Self.requests.append((Self.lastMethod, Self.lastPath, Self.lastBody))
-        guard let answer = Self.answer, let url = request.url,
+        guard let answer = request.url.flatMap({ Self.answers[$0.path] }) ?? Self.answer, let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil, headerFields: answer.headers) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return

@@ -117,6 +117,25 @@ struct StylusFormSections: View {
     }
 }
 
+/// Whether a new stylus goes on the turntable, on a board with the inventory:
+/// the first stylus and every one added after it. Starts on only when nothing
+/// is mounted (the caller's initial value).
+struct StylusMountToggleSection: View {
+    @Binding var mount: Bool
+    let hasMounted: Bool
+
+    var body: some View {
+        Section {
+            Toggle("Put it on the turntable now", isOn: $mount)
+        } footer: {
+            if hasMounted {
+                Text("The stylus on the turntable now is taken off and stored.")
+                    .foregroundStyle(Brand.muted)
+            }
+        }
+    }
+}
+
 /// Adding a stylus, editing one, or replacing the mounted one, in a sheet
 /// over the stylus screen.
 struct StylusFormSheet: View {
@@ -161,14 +180,7 @@ struct StylusFormSheet: View {
         }) {
             StylusFormSections(draft: $draft, catalog: catalog)
             if case .add = target, offersMount {
-                Section {
-                    Toggle("Put it on the turntable now", isOn: $mount)
-                } footer: {
-                    if hasMounted {
-                        Text("The stylus on the turntable now is taken off and stored.")
-                            .foregroundStyle(Brand.muted)
-                    }
-                }
+                StylusMountToggleSection(mount: $mount, hasMounted: hasMounted)
             }
         }
         .confirmationDialog("Replace Stylus", isPresented: $confirmingReplace, titleVisibility: .visible) {

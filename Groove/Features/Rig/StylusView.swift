@@ -11,6 +11,8 @@ struct StylusView: View {
     @State private var model = StylusModel()
 
     @State private var firstDraft = StylusDraft()
+    /// Nothing is registered yet, so nothing is mounted: the first stylus goes on by default.
+    @State private var firstMount = true
     @State private var isSaving = false
     @State private var form: StylusFormSheet.Target?
     @State private var whenAsk: StylusWhenAsk?
@@ -85,6 +87,9 @@ struct StylusView: View {
         Form {
             if !model.hasAnyStylus {
                 StylusFormSections(draft: $firstDraft, catalog: model.catalog)
+                if model.inventory != nil {
+                    StylusMountToggleSection(mount: $firstMount, hasMounted: false)
+                }
                 firstSaveSection
             } else {
                 if let inventory = model.inventory, inventory.unattributed.vinylHours > 0 {
@@ -203,7 +208,7 @@ struct StylusView: View {
                 form = .replace(entry.profile)
             }
         } footer: {
-            Text("Installed \(Format.absolute(entry.profile.installedAt)) · \(entry.profile.stylusProfile)")
+            Text("On the turntable since \(Format.absolute(entry.mountedSince)) · \(entry.profile.stylusProfile)")
                 .foregroundStyle(Brand.muted)
         }
     }
@@ -241,7 +246,7 @@ struct StylusView: View {
                         if entry.profile.lifecycle == .retired {
                             Button("Restore") { Task { await model.act(id: entry.id, .unretire) } }
                         } else {
-                            Button(model.mounted == nil ? "Put on the Turntable" : "Swap Onto the Turntable") {
+                            Button(model.mounted == nil ? "Put on the Turntable" : "Swap onto the Turntable") {
                                 whenAsk = mountAsk(entry)
                             }
                         }
@@ -316,7 +321,7 @@ struct StylusView: View {
                 Task {
                     isSaving = true
                     defer { isSaving = false }
-                    if await model.register(firstDraft.request, mount: true) { firstDraft = StylusDraft() }
+                    if await model.register(firstDraft.request, mount: firstMount) { firstDraft = StylusDraft() }
                 }
             } label: {
                 HStack {
@@ -328,7 +333,10 @@ struct StylusView: View {
             }
             .disabled(isSaving || !firstDraft.canSave)
         } footer: {
-            Text("It goes on the turntable now and wears from the records you play.")
+            // A board without the inventory always mounts its one stylus.
+            Text(model.inventory == nil || firstMount
+                 ? "It goes on the turntable now and wears from the records you play."
+                 : "It is stored until you put it on the turntable.")
                 .foregroundStyle(Brand.muted)
         }
     }

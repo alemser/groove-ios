@@ -10,7 +10,7 @@ import Observation
 final class StylusModel {
     /// Read only while there is no inventory: an inventory write doesn't refresh it.
     var state: StylusState?
-    /// Nil on a board without the inventory, or until it first answers.
+    /// Nil on a board without the inventory (it answers 404), and before the first load.
     var inventory: StylusInventory?
     var catalog: [StylusCatalogItem] = []
     var phase: Phase = .loading
@@ -55,9 +55,21 @@ final class StylusModel {
             }
             return
         }
-        // The inventory and the reference catalog are secondary: a failure
-        // keeps what the screen already had instead of blanking it.
-        inventory = (try? await inventoryTask) ?? inventory
+        // Only a 404 means a board without the inventory. Any other failure is
+        // not one: read as one, a board with styli stored and none on would get
+        // the first-stylus form, and its Save would register a duplicate. A
+        // reload keeps the inventory it already had.
+        do {
+            inventory = try await inventoryTask
+        } catch let APIError.http(status, _) where status == 404 {
+            inventory = nil
+        } catch {
+            if inventory == nil {
+                phase = .error(error.localizedForDisplay)
+                return
+            }
+        }
+        // The reference catalog only feeds the model picker.
         catalog = (try? await catalogTask) ?? catalog
         phase = .loaded
     }
@@ -112,8 +124,9 @@ final class StylusModel {
     }
 
     @discardableResult
-    func editPeriod(id: Int64, mountId: Int64, from: Date, to: Date?) async -> Bool {
-        await write { try await $0.editStylusMount(id: id, mountId: mountId, from: from, to: to) }
+    func editPeriod(id: Int64, _ period: StylusMountPeriod, from: Date, to: Date?) async -> Bool {
+        let req = StylusPeriodRequest(editing: period, from: from, to: to)
+        return await write { try await $0.editStylusMount(id: id, mountId: period.id, req) }
     }
 
     @discardableResult

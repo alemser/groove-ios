@@ -15,7 +15,7 @@ final class StylusModelsTests: XCTestCase {
                      "is_custom": false, "state": "mounted"},
          "metrics": {"vinyl_hours_since_install": 120.4, "stylus_hours_total": 120.4, "remaining_hours": 679.6,
                      "wear_percent": 15.05, "state": "healthy"},
-         "mounts": [{"id": 7, "mounted_at": "2026-11-20T09:00:00Z", "vinyl_hours": 20.4},
+         "mounts": [{"id": 7, "mounted_at": "2026-11-20T09:00:13.412345678Z", "vinyl_hours": 20.4},
                     {"id": 5, "mounted_at": "2026-11-01T10:00:00Z", "unmounted_at": "2026-11-10T18:00:00Z", "vinyl_hours": 100}]},
         {"profile": {"id": 4, "brand": "Denon", "model": "DL-103", "stylus_profile": "Conical",
                      "lifetime_hours": 500, "initial_used_hours": 0, "installed_at": "2026-12-01T10:00:00Z",
@@ -54,6 +54,37 @@ final class StylusModelsTests: XCTestCase {
         XCTAssertEqual(inv.others.map(\.profile.lifecycle), [.stored, .retired])
         XCTAssertEqual(inv.mounted?.mounts.first?.unmountedAt, nil, "the open period is still on")
         XCTAssertEqual(inv.mounted?.mounts.last?.unmountedAt, "2026-11-10T18:00:00Z")
+    }
+
+    /// The catalog writes a swap's instant to the nanosecond: it decodes, and
+    /// reads as a date for the screen and the period editor.
+    func testFractionalSecondsTimestampDecodes() throws {
+        let start = try XCTUnwrap(decode(inventoryJSON).mounted?.mounts.first?.mountedAt)
+        XCTAssertEqual(start, "2026-11-20T09:00:13.412345678Z")
+        let date = try XCTUnwrap(Format.date(start))
+        XCTAssertEqual(date.timeIntervalSince1970, Format.date("2026-11-20T09:00:13Z")!.timeIntervalSince1970 + 0.412, accuracy: 0.001)
+    }
+
+    /// The footer's "on the turntable since": the start of the open period.
+    func testMountedSinceIsTheOpenPeriodsStart() throws {
+        let inv = try decode(inventoryJSON)
+        XCTAssertEqual(inv.mounted?.mountedSince, "2026-11-20T09:00:13.412345678Z")
+        XCTAssertNil(inv.entry(4)?.mountedSince, "a stored stylus is not on")
+    }
+
+    /// A period edited: the moment left as it was goes back exactly as the
+    /// catalog sent it (seconds kept), only the changed one is re-encoded.
+    func testEditSendsAnUnchangedMomentBackExactly() throws {
+        let open = try XCTUnwrap(decode(inventoryJSON).mounted?.mounts.first)
+        let moved = Date(timeIntervalSince1970: 1_764_000_000)
+        let keptStart = try encode(StylusPeriodRequest(editing: open, from: Format.date(open.mountedAt)!, to: nil))
+        XCTAssertEqual(keptStart["mounted_at"] as? String, "2026-11-20T09:00:13.412345678Z")
+        XCTAssertNil(keptStart["unmounted_at"], "still on")
+
+        let closed = try XCTUnwrap(decode(inventoryJSON).mounted?.mounts.last)
+        let movedEnd = try encode(StylusPeriodRequest(editing: closed, from: Format.date(closed.mountedAt)!, to: moved))
+        XCTAssertEqual(movedEnd["mounted_at"] as? String, "2026-11-01T10:00:00Z")
+        XCTAssertEqual(movedEnd["unmounted_at"] as? String, "2025-11-24T16:00:00Z")
     }
 
     func testUnattributedGapsKeepTheirEnds() throws {
@@ -111,6 +142,7 @@ final class StylusModelsTests: XCTestCase {
         """, as: StylusState.self)
         XCTAssertEqual(state.mountedEntry?.profile.lifecycle, .mounted)
         XCTAssertNil(state.mountedEntry?.profile.retiredAt)
+        XCTAssertEqual(state.mountedEntry?.mountedSince, "2026-05-01T10:00:00Z", "on since it was installed")
     }
 
     /// `active` false with no profile: none on the turntable, nothing to show as mounted.
@@ -120,6 +152,57 @@ final class StylusModelsTests: XCTestCase {
                                       "wear_percent": 0, "state": "healthy"}}
         """, as: StylusState.self)
         XCTAssertNil(state.mountedEntry)
+    }
+
+    // MARK: Loading
+
+    private let noStylusOn = """
+    {"active": false, "metrics": {"vinyl_hours_since_install": 0, "stylus_hours_total": 0, "remaining_hours": 0,
+                                  "wear_percent": 0, "state": "healthy"}}
+    """
+
+    /// The stylus screen's model after its first load against the stub: no
+    /// stylus on the turntable, and the inventory answering `inventory`
+    /// (nil: no answer at all, as a board that timed out).
+    @MainActor
+    private func loadedModel(inventory: (status: Int, body: String)?) async throws -> StylusModel {
+        StubProtocol.reset()
+        StubProtocol.answers = [
+            "/catalog/stylus": (200, [:], Data(noStylusOn.utf8)),
+            "/catalog/stylus/catalog": (200, [:], Data(#"{"items": []}"#.utf8)),
+        ]
+        if let inventory {
+            StubProtocol.answers["/catalog/styli"] = (inventory.status, [:], Data(inventory.body.utf8))
+        }
+        return try await StubProtocol.withSettings { settings in
+            let model = StylusModel()
+            model.configure(settings, messages: MessageCenter())
+            // A GET with no answer is tried three times over 1.5 s (APIClient.execute).
+            for _ in 0..<500 where model.phase == .loading {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return model
+        }
+    }
+
+    /// A board with styli stored but none on, whose inventory doesn't answer,
+    /// must not read as a board without an inventory: that showed the
+    /// first-stylus form, and its Save registered a duplicate stylus.
+    @MainActor
+    func testInventoryThatDoesNotAnswerIsAnErrorNotAnOlderBoard() async throws {
+        let model = try await loadedModel(inventory: nil)
+        guard case .error = model.phase else {
+            return XCTFail("phase \(model.phase), first-stylus form shown: \(!model.hasAnyStylus)")
+        }
+    }
+
+    /// Only a 404 means a board a release behind: the screen it can show, without the inventory.
+    @MainActor
+    func testInventory404IsAnOlderBoard() async throws {
+        let model = try await loadedModel(inventory: (404, "404 page not found"))
+        XCTAssertEqual(model.phase, .loaded)
+        XCTAssertNil(model.inventory)
+        XCTAssertFalse(model.hasAnyStylus)
     }
 
     // MARK: Encoding
