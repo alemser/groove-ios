@@ -40,6 +40,9 @@ struct StylusProfile: Decodable {
 
     var lifecycle: StylusLifecycle { state ?? .mounted }
     var displayName: String { stylusName(brand: brand, model: model) }
+    /// How a sentence names it: the model alone ("Put the 2M Blue on the
+    /// turntable?"). Lists and titles keep `displayName`. Same in groove-android.
+    var sentenceName: String { model }
 }
 
 /// Where a stylus is, as groove-catalog derives it from the owner's mount
@@ -55,7 +58,7 @@ enum StylusLifecycle: String, UnknownTolerantDecodable {
         switch self {
         case .mounted: "On the turntable"
         case .stored: "Stored"
-        case .retired: "Retired"
+        case .retired: "Worn out"
         }
     }
 }
@@ -121,25 +124,34 @@ struct StylusEntry: Decodable, Identifiable {
     var id: Int64 { profile.id }
 
     /// How a stylus is offered for vinyl heard with no stylus on: two of the
-    /// same model read apart by their hours. Every stylus is offered, retired
-    /// ones too (the gap may predate the retirement); the catalog refuses, with
-    /// its reason, an open gap given to a retired one.
+    /// same model read apart by their hours. Every stylus is offered, worn-out
+    /// ones too (the gap may predate it); the catalog refuses, with its reason,
+    /// an open gap given to a worn-out one.
     var pickerLabel: String {
         let hours = Format.hours(metrics.stylusHoursTotal)
         if profile.lifecycle == .retired {
-            return "\(profile.displayName) (\(hours), retired)"
+            return "\(profile.displayName) (\(hours), worn out)"
         }
         return "\(profile.displayName) (\(hours))"
     }
 
-    /// "120 h of 800 h · 15% worn"; for a retired one "retired Dec 3, 2026 · 812 h of 800 h".
+    /// Its hours: "41.5 h".
+    var hoursLabel: String { Format.hours(metrics.stylusHoursTotal) }
+
+    /// A row of the other styli: "Stored · 41.5 h of 500 h"; worn out: "Worn out · 1,012 h".
     var usageLine: String {
-        let hours = "\(Format.hours(metrics.stylusHoursTotal)) of \(profile.lifetimeHours.formatted()) h"
+        let state = profile.lifecycle.title
         if profile.lifecycle == .retired {
-            return "retired \(Format.day(profile.retiredAt)) · \(hours)"
+            return "\(state) · \(hoursLabel)"
         }
-        return "\(hours) · \(Int(metrics.wearPercent.rounded()))% worn"
+        return "\(state) · \(hoursLabel) of \(profile.lifetimeHours.formatted()) h"
     }
+
+    /// "3 periods" on the turntable, for the way into its History.
+    var periodsLabel: String { mounts.count == 1 ? "1 period" : "\(mounts.count) periods" }
+
+    /// When it last came off the turntable; nil if it never went on, or is on now.
+    var lastOffAt: String? { mounts.first?.unmountedAt }
 
     /// When the stylus went on the turntable: the start of its open period. A
     /// board without the inventory (no `state`) sends no periods; its stylus
@@ -171,6 +183,11 @@ struct StylusGap: Decodable, Hashable {
     var from: String
     var to: String?
     var vinylHours: Double
+
+    /// "between Nov 10, 2026 at 6:00 PM and now".
+    var span: String {
+        "between \(Format.absolute(from)) and \(to == nil ? "now" : Format.absolute(to))"
+    }
 }
 
 /// A stylus's model: the body of `PUT /catalog/stylus`,

@@ -174,6 +174,12 @@ struct APIClient {
         try await send(path, method: "DELETE", body: Optional<Empty>.none)
     }
 
+    /// A write whose answer the caller reads as raw JSON: part of it (the
+    /// stylus undo) goes back to the board exactly as it came.
+    func sendForData<Body: Encodable>(_ path: String, method: String, body: Body?) async throws -> Data {
+        try await sendRaw(path, method: method, body: body)
+    }
+
     /// Posts a pre-built raw JSON body, bypassing the `Encodable` encoder — for the one
     /// endpoint (`parse-sample`) that takes an arbitrary user-supplied JSON value inline
     /// rather than a typed request shape.

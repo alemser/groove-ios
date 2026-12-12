@@ -7,7 +7,13 @@ struct Message: Identifiable {
     let id = UUID()
     let text: String
     let isError: Bool
-    var retry: (@MainActor () async -> Void)? = nil
+    /// A button beside the text: Retry on a failure, Undo after a change.
+    var action: MessageAction? = nil
+}
+
+struct MessageAction {
+    let title: String
+    let run: @MainActor () async -> Void
 }
 
 /// The app's one channel for messages. They show one at a time, in order, as a banner in a
@@ -23,7 +29,7 @@ final class MessageCenter {
 
     /// An action failed. The text is `localizedForDisplay`'s: no screen words an error itself.
     func error(_ error: Error, retry: (@MainActor () async -> Void)? = nil) {
-        post(Message(text: error.localizedForDisplay, isError: true, retry: retry))
+        post(Message(text: error.localizedForDisplay, isError: true, action: retry.map { MessageAction(title: "Retry", run: $0) }))
     }
 
     /// An action failed on the phone itself, with no error to word.
@@ -33,6 +39,15 @@ final class MessageCenter {
 
     func info(_ text: String) {
         post(Message(text: text, isError: false))
+    }
+
+    /// A change made, told in words with Undo. The message is returned so the
+    /// caller can take it away once Undo no longer applies.
+    @discardableResult
+    func undoable(_ text: String, undo: @escaping @MainActor () async -> Void) -> Message {
+        let message = Message(text: text, isError: false, action: MessageAction(title: "Undo", run: undo))
+        post(message)
+        return message
     }
 
     func dismiss(_ message: Message) {

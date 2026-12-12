@@ -1,10 +1,11 @@
 import SwiftUI
 
 /// The frame every stylus sheet shares: a form under a title, with Cancel,
-/// and Save when the sheet has one. Save runs `save` and closes the sheet
-/// when it succeeded; a failure is told by `MessageCenter` and the sheet stays.
+/// and a save button when the sheet has one. It runs `save` and closes the
+/// sheet when it succeeded; a failure is told by `MessageCenter` and the sheet stays.
 struct StylusSheet<Content: View>: View {
     let title: String
+    var saveTitle = "Save"
     var canSave = true
     var save: (() async -> Bool)? = nil
     @ViewBuilder let content: () -> Content
@@ -25,7 +26,7 @@ struct StylusSheet<Content: View>: View {
                     }
                     if let save {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("Save") {
+                            Button(saveTitle) {
                                 Task {
                                     isSaving = true
                                     defer { isSaving = false }
@@ -40,25 +41,18 @@ struct StylusSheet<Content: View>: View {
     }
 }
 
-/// Chosen: how far back an "earlier" moment starts, in the "when?" sheet and
-/// for a new past period: an hour, already in the past and a few turns of the
+/// Chosen: how far back an "earlier" moment starts, in a confirmation and for
+/// a new past period: an hour, already in the past and a few turns of the
 /// picker from most corrections the same day. Same value in groove-android.
 let stylusEarlierDefault: TimeInterval = 60 * 60
 
-/// A stylus move that asks when it happened: now, or an earlier moment the
-/// owner forgot to register (a swap made yesterday).
-struct StylusWhenAsk: Identifiable {
-    let id = UUID()
-    let title: String
-    let confirm: String
-    var message: String? = nil
-    var destructive = false
-    /// `at` is nil for now.
+/// A change the owner confirms before it happens: what happens to each
+/// stylus's hours, when it happened (just now, or earlier), and the action in
+/// words. Nothing changes until that button is tapped.
+struct StylusConfirmSheet: View {
+    let change: StylusChange
+    /// `at` is nil for just now.
     let run: (_ at: Date?) async -> Bool
-}
-
-struct StylusWhenSheet: View {
-    let ask: StylusWhenAsk
 
     @Environment(\.dismiss) private var dismiss
     @State private var earlier = false
@@ -66,35 +60,58 @@ struct StylusWhenSheet: View {
     @State private var isSaving = false
 
     var body: some View {
-        StylusSheet(title: ask.title) {
+        let confirmation = change.confirmation
+        StylusSheet(title: "Confirm") {
             Section {
-                Picker("When", selection: $earlier) {
-                    Text("Now").tag(false)
-                    Text("Earlier").tag(true)
+                Text(confirmation.title)
+                    .font(.headline)
+                    .foregroundStyle(Brand.text)
+                ForEach(confirmation.bullets, id: \.self) { bullet in
+                    Label(bullet, systemImage: "circle.fill")
+                        .labelStyle(StylusBulletLabelStyle())
                 }
-                .pickerStyle(.segmented)
-                if earlier {
-                    DatePicker("At", selection: $at, in: ...Date(), displayedComponents: [.date, .hourAndMinute])
-                }
-            } footer: {
-                if let message = ask.message {
-                    Text(message).foregroundStyle(Brand.muted)
+            }
+            if let question = confirmation.whenQuestion {
+                Section(question) {
+                    Picker(question, selection: $earlier) {
+                        Text("Just now").tag(false)
+                        Text("Earlier…").tag(true)
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                    if earlier {
+                        DatePicker("At", selection: $at, in: ...Date(), displayedComponents: [.date, .hourAndMinute])
+                    }
                 }
             }
             Section {
-                Button(role: ask.destructive ? .destructive : nil) {
+                Button(role: confirmation.destructive ? .destructive : nil) {
                     Task {
                         isSaving = true
                         defer { isSaving = false }
-                        if await ask.run(earlier ? at : nil) { dismiss() }
+                        if await run(earlier ? at : nil) { dismiss() }
                     }
                 } label: {
-                    Text(ask.confirm).fontWeight(.semibold).frame(maxWidth: .infinity)
+                    Text(confirmation.confirm).fontWeight(.semibold).frame(maxWidth: .infinity)
                 }
                 .disabled(isSaving)
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// A small dot before each line of a confirmation.
+private struct StylusBulletLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            configuration.icon
+                .font(.system(size: 6))
+                .foregroundStyle(Brand.muted)
+            configuration.title
+                .font(.subheadline)
+                .foregroundStyle(Brand.text)
+        }
     }
 }
 

@@ -559,40 +559,62 @@ struct CatalogService {
         try await api.post("/catalog/stylus/replace", body: req)
     }
 
-    // Every inventory write answers with the whole inventory (groove-catalog
-    // docs/stylus-policy.md); a refusal is a 400 with its reason.
+    // Every inventory write answers with the whole inventory and the undo that
+    // takes it back (groove-catalog docs/stylus-policy.md); a refusal is a 400
+    // with its reason.
 
     func stylusInventory() async throws -> StylusInventory {
         try await api.get("/catalog/styli")
     }
 
-    func registerStylus(_ req: StylusRegisterRequest) async throws -> StylusInventory {
-        try await api.post("/catalog/styli", body: req)
+    func registerStylus(_ req: StylusRegisterRequest) async throws -> StylusWriteAnswer {
+        try await stylusWrite("/catalog/styli", "POST", req)
     }
 
-    func updateStylus(id: Int64, _ req: StylusSaveRequest) async throws -> StylusInventory {
-        try await api.put("/catalog/styli/\(id)", body: req)
+    func updateStylus(id: Int64, _ req: StylusSaveRequest) async throws -> StylusWriteAnswer {
+        try await stylusWrite("/catalog/styli/\(id)", "PUT", req)
     }
 
-    func deleteStylus(id: Int64) async throws -> StylusInventory {
-        try await api.delete("/catalog/styli/\(id)", as: StylusInventory.self)
+    func deleteStylus(id: Int64) async throws -> StylusWriteAnswer {
+        try await stylusWrite("/catalog/styli/\(id)", "DELETE", Optional<Empty>.none)
     }
 
     /// `mount`, `unmount`, `retire` or `unretire`; `at` nil is now.
-    func stylusAction(id: Int64, _ action: StylusAction, at: Date? = nil) async throws -> StylusInventory {
-        try await api.post("/catalog/styli/\(id)/\(action.rawValue)", body: StylusAtRequest(at: at.map(Format.wire)))
+    func stylusAction(id: Int64, _ action: StylusAction, at: Date? = nil) async throws -> StylusWriteAnswer {
+        try await stylusWrite("/catalog/styli/\(id)/\(action.rawValue)", "POST", StylusAtRequest(at: at.map(Format.wire)))
     }
 
-    func addStylusMount(id: Int64, from: Date, to: Date) async throws -> StylusInventory {
-        try await api.post("/catalog/styli/\(id)/mounts", body: StylusPeriodRequest(from: from, to: to))
+    func addStylusMount(id: Int64, from: Date, to: Date) async throws -> StylusWriteAnswer {
+        try await stylusWrite("/catalog/styli/\(id)/mounts", "POST", StylusPeriodRequest(from: from, to: to))
     }
 
-    func editStylusMount(id: Int64, mountId: Int64, _ req: StylusPeriodRequest) async throws -> StylusInventory {
-        try await api.put("/catalog/styli/\(id)/mounts/\(mountId)", body: req)
+    func editStylusMount(id: Int64, mountId: Int64, _ req: StylusPeriodRequest) async throws -> StylusWriteAnswer {
+        try await stylusWrite("/catalog/styli/\(id)/mounts/\(mountId)", "PUT", req)
     }
 
-    func deleteStylusMount(id: Int64, mountId: Int64) async throws -> StylusInventory {
-        try await api.delete("/catalog/styli/\(id)/mounts/\(mountId)", as: StylusInventory.self)
+    func deleteStylusMount(id: Int64, mountId: Int64) async throws -> StylusWriteAnswer {
+        try await stylusWrite("/catalog/styli/\(id)/mounts/\(mountId)", "DELETE", Optional<Empty>.none)
+    }
+
+    /// Takes back the write the undo came from; the answer is the inventory as it was.
+    func undoStylus(_ undo: StylusUndo) async throws -> StylusInventory {
+        try await api.postRawJSON("/catalog/styli/undo", jsonBody: undo.json)
+    }
+
+    /// One inventory write: its inventory decoded, and its `undo` kept as the
+    /// JSON it came in, to go back unchanged.
+    private func stylusWrite<Body: Encodable>(_ path: String, _ method: String, _ body: Body?) async throws -> StylusWriteAnswer {
+        let data = try await api.sendForData(path, method: method, body: body)
+        do {
+            let inventory = try APIClient.decoder.decode(StylusInventory.self, from: data)
+            let undo = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["undo"] as? [String: Any]
+            return StylusWriteAnswer(
+                inventory: inventory,
+                undo: try undo.map { StylusUndo(json: try JSONSerialization.data(withJSONObject: $0)) }
+            )
+        } catch {
+            throw APIError.decoding(String(describing: error))
+        }
     }
 
     // MARK: Rig (amplifier, equipment, remote — proxied to groove-rig via `/rig/*`)

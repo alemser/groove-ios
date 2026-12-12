@@ -140,10 +140,12 @@ struct StylusMountToggleSection: View {
 /// over the stylus screen.
 struct StylusFormSheet: View {
     enum Target: Identifiable {
-        case add
+        /// `putOn`: the "Put it on the turntable now" toggle starts on.
+        case add(putOn: Bool)
         case edit(StylusProfile)
-        /// The mounted stylus retired and a new one mounted now: the form
-        /// starts at its model, brand new, and any model can be picked.
+        /// On a board without the inventory: the mounted stylus retired and a
+        /// new one mounted now. The form starts at its model, brand new, and
+        /// any model can be picked.
         case replace(StylusProfile)
 
         var id: Int64 {
@@ -160,7 +162,7 @@ struct StylusFormSheet: View {
     /// Whether a new stylus goes on the turntable is asked only when the board
     /// has an inventory to store it in.
     let offersMount: Bool
-    /// Whether a stylus is on the turntable now: a new one goes on by default only when none is.
+    /// Whether a stylus is on the turntable now, which a new one put on replaces.
     let hasMounted: Bool
     let save: (StylusSaveRequest, _ mount: Bool) async -> Bool
 
@@ -170,7 +172,7 @@ struct StylusFormSheet: View {
     @State private var confirmingReplace = false
 
     var body: some View {
-        StylusSheet(title: title, canSave: draft.canSave, save: {
+        StylusSheet(title: title, saveTitle: saveTitle, canSave: draft.canSave, save: {
             // A replacement retires the mounted stylus: Save asks first.
             if case .replace = target {
                 confirmingReplace = true
@@ -193,11 +195,10 @@ struct StylusFormSheet: View {
         }
         .onAppear {
             switch target {
-            case .add: break
+            case .add(let putOn): mount = putOn
             case .edit(let p): draft = StylusDraft(profile: p)
             case .replace(let p): draft = StylusDraft(profile: p, asNew: true)
             }
-            mount = !hasMounted
         }
     }
 
@@ -207,6 +208,12 @@ struct StylusFormSheet: View {
         case .edit(let p): "Edit \(p.displayName)"
         case .replace: "Replace Stylus"
         }
+    }
+
+    /// A new stylus that goes on the turntable says so on its button.
+    private var saveTitle: String {
+        if case .add = target, offersMount, mount { return "Put It on the Turntable" }
+        return "Save"
     }
 }
 

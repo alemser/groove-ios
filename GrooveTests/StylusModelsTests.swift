@@ -99,23 +99,88 @@ final class StylusModelsTests: XCTestCase {
         XCTAssertEqual(inv.styli.filter(\.canDelete).map(\.id), [4])
     }
 
-    func testUsageLineNamesWearOrRetirement() throws {
+    /// A row of the other styli: its state and hours; a worn-out one, its hours alone.
+    func testUsageLineNamesStateAndHours() throws {
         let inv = try decode(inventoryJSON)
-        XCTAssertEqual(inv.entry(4)?.usageLine, "0 h of 500 h · 0% worn")
-        let retired = try XCTUnwrap(inv.entry(1)?.usageLine)
-        XCTAssertTrue(retired.hasPrefix("retired "), retired)
-        XCTAssertTrue(retired.hasSuffix(" · 812 h of 800 h"), retired)
+        XCTAssertEqual(inv.entry(4)?.usageLine, "Stored · 0 h of 500 h")
+        XCTAssertEqual(inv.entry(1)?.usageLine, "Worn out · 812 h")
+        XCTAssertEqual(inv.entry(1)?.periodsLabel, "1 period")
+        XCTAssertEqual(inv.mounted?.periodsLabel, "2 periods")
     }
 
-    /// The gap picker offers every stylus, retired ones too (a gap may predate
-    /// the retirement); two of the same model read apart by their hours.
+    /// The gap picker offers every stylus, worn-out ones too (a gap may predate
+    /// it); two of the same model read apart by their hours.
     func testPickerOffersEveryStylusWithItsHours() throws {
         let inv = try decode(inventoryJSON)
         XCTAssertEqual(inv.styli.map(\.pickerLabel), [
             "Ortofon 2M Blue (120.4 h)",
             "Denon DL-103 (0 h)",
-            "Ortofon 2M Blue (812 h, retired)",
+            "Ortofon 2M Blue (812 h, worn out)",
         ])
+    }
+
+    // MARK: Confirmations
+
+    /// A swap names both styli and what happens to their hours, and its
+    /// button says the action; the result after it is worded from the answer.
+    func testSwapConfirmationNamesBothStyliAndTheirHours() throws {
+        let inv = try decode(inventoryJSON)
+        let a = try XCTUnwrap(inv.mounted), b = try XCTUnwrap(inv.entry(4))
+        let swap = StylusChange.putOn(b, replacing: a)
+        XCTAssertEqual(swap.confirmation, StylusConfirmation(
+            title: "Put the DL-103 on the turntable?",
+            bullets: [
+                "The 2M Blue comes off and is put away with its 120.4 h.",
+                "Records you play from then on count for the DL-103 (now 0 h).",
+            ],
+            whenQuestion: "When did you swap them?",
+            confirm: "Swap Stylus"
+        ))
+        XCTAssertEqual(StylusChange.putOn(b, replacing: nil).confirmation.confirm, "Put It on the Turntable")
+        XCTAssertEqual(swap.doneMessage(after: inv), "DL-103 is on. The 2M Blue was put away with its 120.4 h.")
+    }
+
+    func testTakeOffAndWearOutSayWhatHappens() throws {
+        let a = try XCTUnwrap(decode(inventoryJSON).mounted)
+        XCTAssertEqual(StylusChange.takeOff(a).confirmation.bullets, [
+            "The 2M Blue comes off and is put away with its 120.4 h.",
+            "Records you play from then on count for no stylus until you put one on.",
+        ])
+        let wearOut = StylusChange.wearOut(a).confirmation
+        XCTAssertEqual(wearOut.title, "Mark the 2M Blue as worn out?")
+        XCTAssertEqual(wearOut.confirm, "Mark as Worn Out")
+        XCTAssertEqual(wearOut.whenQuestion, "When did it wear out?")
+        XCTAssertTrue(wearOut.destructive)
+        let inv = try decode(inventoryJSON)
+        let bringBack = StylusChange.bringBack(try XCTUnwrap(inv.entry(1)))
+        XCTAssertEqual(bringBack.confirmation.bullets, ["It is put away again with its 812 h, ready to put on."])
+        XCTAssertEqual(bringBack.doneMessage(after: inv), "The 2M Blue is back with your styli.")
+    }
+
+    /// "Retire" is "Mark as worn out" and "Retired" is "Worn out" everywhere
+    /// the owner reads it; the wire value stays `retired`.
+    func testRetireWordingIsGone() throws {
+        let inv = try decode(inventoryJSON)
+        XCTAssertEqual(StylusLifecycle.retired.title, "Worn out")
+        let changes: [StylusChange] = [
+            .putOn(inv.entry(4)!, replacing: inv.mounted), .takeOff(inv.mounted!), .wearOut(inv.mounted!),
+            .bringBack(inv.entry(1)!), .record(inv.unattributed.gaps[0], to: inv.entry(4)!), .delete(inv.entry(4)!),
+        ]
+        for change in changes {
+            let c = change.confirmation
+            let text = ([c.title, c.confirm, c.whenQuestion ?? ""] + c.bullets + [change.doneMessage(after: inv) ?? ""]).joined(separator: " ")
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("retire"), text)
+        }
+        XCTAssertNil(StylusChange.delete(inv.entry(4)!).doneMessage(after: inv), "a delete has no Undo")
+    }
+
+    /// Recording a gap names the stylus and the hours.
+    func testRecordConfirmationNamesTheStylusAndTheHours() throws {
+        let inv = try decode(inventoryJSON)
+        let record = StylusChange.record(inv.unattributed.gaps[0], to: inv.entry(4)!)
+        XCTAssertEqual(record.confirmation.title, "Count 2.5 h for the DL-103?")
+        XCTAssertEqual(record.confirmation.bullets.count, 1, "a closed gap puts nothing on the turntable")
+        XCTAssertEqual(StylusChange.record(inv.unattributed.gaps[1], to: inv.entry(4)!).confirmation.bullets.count, 2)
     }
 
     /// The big stats and the Hi-Fi card keep whole hours; the lines keep a tenth.
@@ -164,8 +229,15 @@ final class StylusModelsTests: XCTestCase {
     /// The stylus screen's model after its first load against the stub: no
     /// stylus on the turntable, and the inventory answering `inventory`
     /// (nil: no answer at all, as a board that timed out).
+    /// `then` runs on the loaded model while the stub still answers; other
+    /// paths answer from `StubProtocol.answers` set before the call.
     @MainActor
-    private func loadedModel(inventory: (status: Int, body: String)?) async throws -> StylusModel {
+    @discardableResult
+    private func loadedModel(
+        inventory: (status: Int, body: String)?,
+        messages: MessageCenter? = nil,
+        then: (StylusModel) async throws -> Void = { _ in }
+    ) async throws -> StylusModel {
         StubProtocol.reset()
         StubProtocol.answers = [
             "/catalog/stylus": (200, [:], Data(noStylusOn.utf8)),
@@ -176,13 +248,65 @@ final class StylusModelsTests: XCTestCase {
         }
         return try await StubProtocol.withSettings { settings in
             let model = StylusModel()
-            model.configure(settings, messages: MessageCenter())
+            model.configure(settings, messages: messages ?? MessageCenter())
             // A GET with no answer is tried three times over 1.5 s (APIClient.execute).
             for _ in 0..<500 where model.phase == .loading {
                 try await Task.sleep(for: .milliseconds(10))
             }
+            try await then(model)
             return model
         }
+    }
+
+    // MARK: Undo
+
+    private let undoJSON = #"{"before": {"styli": [{"id": 3}], "mounts": [{"id": 7, "stylus_id": 3, "mounted_at": "2026-11-20T09:00:13.412345678Z"}]}, "after": "v2"}"#
+
+    /// A write's answer: the inventory with its undo beside it.
+    private var writeAnswer: String { "{\"undo\": \(undoJSON)," + inventoryJSON.drop { $0 != "{" }.dropFirst() }
+
+    /// Taking the stylus off, then Undo from its bar.
+    @MainActor
+    private func takeOffThenUndo(undoAnswer: (status: Int, body: String)) async throws -> (StylusModel, MessageCenter) {
+        let messages = MessageCenter()
+        let model = try await loadedModel(inventory: (200, inventoryJSON), messages: messages) { model in
+            StubProtocol.answers["/catalog/styli/3/unmount"] = (200, [:], Data(self.writeAnswer.utf8))
+            StubProtocol.answers["/catalog/styli/undo"] = (undoAnswer.status, [:], Data(undoAnswer.body.utf8))
+            let performed = await model.perform(.takeOff(try XCTUnwrap(model.mounted)))
+            XCTAssertTrue(performed)
+            let bar = try XCTUnwrap(messages.current)
+            XCTAssertEqual(bar.text, "The 2M Blue was put away with its 120.4 h.")
+            let undo = try XCTUnwrap(bar.action)
+            XCTAssertEqual(undo.title, "Undo")
+            await undo.run()
+        }
+        return (model, messages)
+    }
+
+    /// Undo sends the undo object back exactly as the write answered it, and
+    /// shows the inventory the catalog answers with.
+    @MainActor
+    func testUndoSendsTheObjectBackAndShowsTheAnswer() async throws {
+        let restored = inventoryJSON.replacingOccurrences(of: "\"vinyl_hours\": 3.5", with: "\"vinyl_hours\": 9.5")
+        let (model, _) = try await takeOffThenUndo(undoAnswer: (200, restored))
+        let sent = try XCTUnwrap(StubProtocol.requests.last)
+        XCTAssertEqual(sent.method, "POST")
+        XCTAssertEqual(sent.path, "/catalog/styli/undo")
+        let body = try JSONSerialization.jsonObject(with: try XCTUnwrap(sent.body)) as? NSDictionary
+        let expected = try JSONSerialization.jsonObject(with: Data(undoJSON.utf8)) as? NSDictionary
+        XCTAssertEqual(body, expected)
+        XCTAssertEqual(model.inventory?.unattributed.vinylHours, 9.5)
+    }
+
+    /// An undo the catalog refuses tells its reason.
+    @MainActor
+    func testRefusedUndoShowsTheReason() async throws {
+        let (_, messages) = try await takeOffThenUndo(
+            undoAnswer: (400, #"{"error": "the styli changed since; nothing was undone"}"#)
+        )
+        let text = try XCTUnwrap(messages.current?.text)
+        XCTAssertTrue(text.contains("the styli changed since; nothing was undone"), text)
+        XCTAssertEqual(messages.current?.isError, true)
     }
 
     /// A board with styli stored but none on, whose inventory doesn't answer,

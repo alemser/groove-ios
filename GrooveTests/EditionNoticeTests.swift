@@ -167,7 +167,7 @@ final class EditionNoticeTests: XCTestCase {
         XCTAssertEqual(StubProtocol.requests.map(\.path), ["/identity/album-programme/choose-edition"])
         XCTAssertEqual(messages.current?.text, "No album is playing.")
         XCTAssertEqual(messages.current?.isError, true)
-        XCTAssertNotNil(messages.current?.retry)
+        XCTAssertEqual(messages.current?.action?.title, "Retry")
         XCTAssertNotNil(model.editionNotice)
     }
 }

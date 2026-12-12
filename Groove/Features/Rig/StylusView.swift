@@ -1,10 +1,15 @@
 import SwiftUI
 
 /// The turntable's styli: the one on the turntable and its wear, the others
-/// (stored or retired) with their hours, and vinyl heard while none was on.
-/// Wear is computed server-side from vinyl play time and the owner's mount
-/// periods (groove-catalog `/catalog/styli`, docs/stylus-policy.md there).
-/// Before the first stylus is registered, the screen is the add form.
+/// (stored or worn out), and vinyl heard while none was on. Wear is computed
+/// server-side from vinyl play time and the owner's mount periods
+/// (groove-catalog `/catalog/styli`, docs/stylus-policy.md there).
+///
+/// A tap that only opens something ends in "›". A tap that changes something
+/// is never loose on the screen: it is the card's one primary button, or in
+/// the "⋯" menu, and it always asks first (`StylusConfirmSheet`); the result
+/// is then told with Undo. Before the first stylus is registered, the screen
+/// is the add form.
 struct StylusView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(MessageCenter.self) private var messages
@@ -14,10 +19,8 @@ struct StylusView: View {
     /// Nothing is registered yet, so nothing is mounted: the first stylus goes on by default.
     @State private var firstMount = true
     @State private var isSaving = false
-    @State private var form: StylusFormSheet.Target?
-    @State private var whenAsk: StylusWhenAsk?
+    @State private var route: StylusRoute?
     @State private var historyID: Int64?
-    @State private var deleting: StylusEntry?
     @State private var gapChoice: [StylusGap: Int64] = [:]
     @AppStorage("stylusAlertEnabled") private var stylusAlertEnabled = true
     @AppStorage("stylusAlertThresholdLeftPercent") private var stylusAlertThresholdLeftPercent = 15
@@ -35,7 +38,7 @@ struct StylusView: View {
             }
         }
         .grooveScreenBackground()
-        .navigationTitle("Stylus Tracking")
+        .navigationTitle("Stylus")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             model.configure(settings, messages: messages)
@@ -53,33 +56,8 @@ struct StylusView: View {
             evaluateStylusAlert()
         }
         .onChange(of: stylusAlertThresholdLeftPercent) { _, _ in evaluateStylusAlert() }
-        .sheet(item: $form) { target in
-            StylusFormSheet(
-                target: target,
-                catalog: model.catalog,
-                offersMount: model.inventory != nil,
-                hasMounted: model.mounted != nil
-            ) { req, mount in
-                switch target {
-                case .add: await model.register(req, mount: mount)
-                case .edit(let p): await model.update(id: p.id, req)
-                case .replace: await model.replace(req)
-                }
-            }
-        }
-        .sheet(item: $whenAsk) { StylusWhenSheet(ask: $0) }
+        .stylusSheets($route, model: model)
         .navigationDestination(item: $historyID) { StylusHistoryView(model: model, stylusID: $0) }
-        .confirmationDialog(
-            "Delete \(deleting?.profile.displayName ?? "stylus")?",
-            isPresented: $deleting.isPresent(),
-            titleVisibility: .visible,
-            presenting: deleting
-        ) { entry in
-            Button("Delete", role: .destructive) { Task { await model.delete(id: entry.id) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("It never played a record, so no history is lost.")
-        }
     }
 
     @ViewBuilder
@@ -95,22 +73,19 @@ struct StylusView: View {
                 if let inventory = model.inventory, inventory.unattributed.vinylHours > 0 {
                     unattributedSection(inventory)
                 }
-                if let mounted = model.mounted {
-                    metricsSection(mounted)
-                    mountedActionsSection(mounted)
-                    alertSection
-                    if shouldShowReplacementAlert, let left = currentLifeLeftPercent {
-                        replacementAlertSection(leftPercent: left)
-                    }
-                } else {
-                    noStylusOnSection
-                }
+                turntableSection
                 if let inventory = model.inventory {
                     if !inventory.others.isEmpty {
                         othersSection(inventory)
                     }
                     Section {
-                        Button("Add Stylus", systemImage: "plus") { form = .add }
+                        StylusOpenRow(title: "Add a stylus") { route = .form(.add(putOn: model.mounted == nil)) }
+                    }
+                }
+                if model.mounted != nil {
+                    alertSection
+                    if shouldShowReplacementAlert, let left = currentLifeLeftPercent {
+                        replacementAlertSection(leftPercent: left)
                     }
                 }
             }
@@ -128,7 +103,7 @@ struct StylusView: View {
                     set: { gapChoice[gap] = $0 }
                 )
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("\(Format.hours(gap.vinylHours)) between \(Format.absolute(gap.from)) and \(gap.to == nil ? "now" : Format.absolute(gap.to))")
+                    Text("\(Format.hours(gap.vinylHours)) \(gap.span)")
                         .foregroundStyle(Brand.text)
                     Picker("It was", selection: choice) {
                         ForEach(inventory.styli) { entry in
@@ -137,8 +112,8 @@ struct StylusView: View {
                     }
                     .pickerStyle(.menu)
                     Button("Record It") {
-                        guard let id = choice.wrappedValue else { return }
-                        Task { await model.record(gap, to: id) }
+                        guard let entry = choice.wrappedValue.flatMap(inventory.entry) else { return }
+                        route = .confirm(.record(gap, to: entry))
                     }
                     .fontWeight(.semibold)
                     .disabled(choice.wrappedValue == nil)
@@ -156,10 +131,37 @@ struct StylusView: View {
 
     // MARK: - On the turntable
 
-    private func metricsSection(_ entry: StylusEntry) -> some View {
+    private var turntableSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 0) {
+                if let entry = model.mounted {
+                    mountedCard(entry)
+                } else {
+                    Text("No stylus on the turntable")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(Brand.text)
+                    Text("Records you play now count for no stylus.")
+                        .font(.subheadline)
+                        .foregroundStyle(Brand.muted)
+                        .padding(.top, 6)
+                    StylusPrimaryButton(title: "Put a Stylus On") { route = .change }
+                        .padding(.top, 20)
+                }
+            }
+            .padding(.vertical, 12)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+        } footer: {
+            Text("Counted from recognized vinyl plays.")
+                .foregroundStyle(Brand.muted)
+        }
+    }
+
+    @ViewBuilder
+    private func mountedCard(_ entry: StylusEntry) -> some View {
         let p = entry.profile
         let m = entry.metrics
-        return Section {
+        HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("ON THE TURNTABLE")
                     .font(.footnote.weight(.semibold))
@@ -169,58 +171,37 @@ struct StylusView: View {
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(Brand.text)
                     .padding(.top, 8)
-                Text("Rated lifetime · \(p.lifetimeHours.formatted()) h")
-                    .font(.subheadline.monospacedDigit())
+                Text("\(p.stylusProfile) · since \(Format.day(entry.mountedSince))")
+                    .font(.subheadline)
                     .foregroundStyle(Brand.muted)
                     .padding(.top, 4)
-
-                WearRing(percent: m.wearPercent, color: m.state.color)
-                    .frame(width: 200, height: 200)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 36)
-
-                VStack(spacing: 12) {
-                    StatRow(label: "PLAYED", value: Format.hours(m.stylusHoursTotal, fractionDigits: 0))
-                    StatRow(label: "REMAINING", value: Format.hours(m.remainingHours, fractionDigits: 0))
-                    StatRow(label: "STATUS", value: m.state.title, valueColor: m.state.color)
-                }
-
-                Text("Counted automatically from recognized vinyl plays while this stylus is on the turntable.")
-                    .font(.footnote)
-                    .foregroundStyle(Brand.muted)
-                    .padding(.top, 20)
             }
-            .padding(.vertical, 12)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+            Spacer()
+            // A board without the inventory: Edit only, no history or Undo.
+            StylusMoreMenu(entry: entry, route: $route, olderBoard: model.inventory == nil) { historyID = entry.id }
         }
-    }
 
-    private func mountedActionsSection(_ entry: StylusEntry) -> some View {
-        Section {
-            Button("Edit", systemImage: "pencil") { form = .edit(entry.profile) }
+        WearRing(percent: m.wearPercent, color: m.state.color)
+            .frame(width: 200, height: 200)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 36)
+
+        VStack(spacing: 12) {
+            StylusStatRow(label: "PLAYED", value: Format.hours(m.stylusHoursTotal, fractionDigits: 0))
+            StylusStatRow(label: "REMAINING", value: Format.hours(m.remainingHours, fractionDigits: 0))
+            StylusStatRow(label: "STATUS", value: m.state.title, valueColor: m.state.color)
+        }
+
+        // A board a release behind the inventory replaces its stylus through
+        // `/catalog/stylus`, as before the inventory.
+        Group {
             if model.inventory != nil {
-                Button("History", systemImage: "clock.arrow.circlepath") { historyID = entry.id }
-                Button("Take Off", systemImage: "arrow.down.circle") { whenAsk = takeOffAsk(entry) }
-                Button("Retire", systemImage: "archivebox", role: .destructive) { whenAsk = retireAsk(entry) }
+                StylusPrimaryButton(title: "Change Stylus") { route = .change }
+            } else {
+                StylusPrimaryButton(title: "Replace Stylus Now") { route = .form(.replace(p)) }
             }
-            Button("Replace Stylus Now", systemImage: "arrow.triangle.2.circlepath", role: .destructive) {
-                form = .replace(entry.profile)
-            }
-        } footer: {
-            Text("On the turntable since \(Format.absolute(entry.mountedSince)) · \(entry.profile.stylusProfile)")
-                .foregroundStyle(Brand.muted)
         }
-    }
-
-    private var noStylusOnSection: some View {
-        Section {
-            Label("No stylus on the turntable", systemImage: "exclamationmark.circle")
-                .foregroundStyle(Brand.warn)
-            Text("Records played now count toward no stylus. Put one on below, or add a new one.")
-                .font(.subheadline)
-                .foregroundStyle(Brand.muted)
-        }
+        .padding(.top, 20)
     }
 
     // MARK: - Other styli
@@ -228,88 +209,17 @@ struct StylusView: View {
     private func othersSection(_ inventory: StylusInventory) -> some View {
         Section("Other Styli") {
             ForEach(inventory.others) { entry in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(entry.profile.displayName)
-                            .font(.headline)
-                            .foregroundStyle(Brand.text)
-                        Spacer()
-                        Badge(text: entry.profile.lifecycle.title, color: entry.profile.lifecycle.color)
+                NavigationLink {
+                    StylusDetailView(model: model, stylusID: entry.id)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.profile.displayName).foregroundStyle(Brand.text)
+                        Text(entry.usageLine)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Brand.muted)
                     }
-                    Text(entry.profile.stylusProfile)
-                        .font(.caption)
-                        .foregroundStyle(Brand.muted)
-                    Text(entry.usageLine)
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(Brand.muted)
-                    HStack(spacing: 16) {
-                        if entry.profile.lifecycle == .retired {
-                            Button("Restore") { Task { await model.act(id: entry.id, .unretire) } }
-                        } else {
-                            Button(model.mounted == nil ? "Put on the Turntable" : "Swap onto the Turntable") {
-                                whenAsk = mountAsk(entry)
-                            }
-                        }
-                        Spacer()
-                        Menu {
-                            Button("History", systemImage: "clock.arrow.circlepath") { historyID = entry.id }
-                            Button("Edit", systemImage: "pencil") { form = .edit(entry.profile) }
-                            if entry.profile.lifecycle != .retired {
-                                Button("Retire", systemImage: "archivebox", role: .destructive) { whenAsk = retireAsk(entry) }
-                            }
-                            if entry.canDelete {
-                                Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry }
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                                .accessibilityLabel("More for \(entry.profile.displayName)")
-                        }
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .buttonStyle(.borderless)
-                    .padding(.top, 4)
                 }
-                .padding(.vertical, 4)
             }
-        }
-    }
-
-    // MARK: - Asks
-
-    private func mountAsk(_ entry: StylusEntry) -> StylusWhenAsk {
-        let name = entry.profile.displayName
-        guard let current = model.mounted else {
-            return StylusWhenAsk(title: "Put On", confirm: "Put \(name) on") { at in
-                await model.act(id: entry.id, .mount, at: at)
-            }
-        }
-        return StylusWhenAsk(
-            title: "Swap",
-            confirm: "Swap \(current.profile.displayName) for \(name)",
-            message: "\(current.profile.displayName) is taken off and stored at the same moment."
-        ) { at in
-            await model.act(id: entry.id, .mount, at: at)
-        }
-    }
-
-    private func takeOffAsk(_ entry: StylusEntry) -> StylusWhenAsk {
-        StylusWhenAsk(
-            title: "Take Off",
-            confirm: "Take \(entry.profile.displayName) off and store it",
-            message: "It keeps its hours. Records played while no stylus is on count toward no stylus."
-        ) { at in
-            await model.act(id: entry.id, .unmount, at: at)
-        }
-    }
-
-    private func retireAsk(_ entry: StylusEntry) -> StylusWhenAsk {
-        StylusWhenAsk(
-            title: "Retire",
-            confirm: "Retire \(entry.profile.displayName) (worn out)",
-            message: "A retired stylus can be restored later.",
-            destructive: true
-        ) { at in
-            await model.act(id: entry.id, .retire, at: at)
         }
     }
 
@@ -376,7 +286,9 @@ struct StylusView: View {
                 systemImage: "exclamationmark.triangle.fill"
             )
             .foregroundStyle(Brand.warn)
-            Text("Recommendation: plan replacement now and use \"Replace Stylus Now\" after changing the stylus to reset tracking.")
+            Text(model.inventory == nil
+                 ? "Recommendation: plan replacement now and use \"Replace Stylus Now\" after changing the stylus to reset tracking."
+                 : "Recommendation: plan replacement now and use \"Change Stylus\" once the new one is on.")
                 .font(.subheadline)
                 .foregroundStyle(Brand.muted)
         } header: {
@@ -416,6 +328,24 @@ struct StylusView: View {
             // Rearm the alert for the same profile if usage moves back above threshold.
             stylusAlertLastProfileID = 0
         }
+    }
+}
+
+/// The one primary button of a stylus card or detail screen: full width,
+/// filled. What it changes, it asks first.
+struct StylusPrimaryButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .fontWeight(.semibold)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(Brand.accent)
     }
 }
 
@@ -473,7 +403,8 @@ extension StylusLifecycle {
     }
 }
 
-private struct StatRow: View {
+/// One figure of a stylus: its label and value in an outlined box.
+struct StylusStatRow: View {
     var label: String
     var value: String
     var valueColor: Color = Brand.text
@@ -488,6 +419,8 @@ private struct StatRow: View {
             Text(value)
                 .font(.title3.weight(.semibold).monospacedDigit())
                 .foregroundStyle(valueColor)
+                .minimumScaleFactor(0.7)
+                .lineLimit(1)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)

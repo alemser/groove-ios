@@ -24,7 +24,8 @@ playing (no IDLE=1) it answers 409, as groove-identity does.
 
 The stylus inventory (/catalog/styli) starts with one stylus mounted, two
 stored (one never used, so it can be deleted), one retired and one stretch of
-vinyl heard with no stylus on; every write changes it until the mock restarts.
+vinyl heard with no stylus on; every write changes it until the mock restarts,
+and answers with an undo that POST /catalog/styli/undo takes back.
 
 RIG_URL=http://127.0.0.1:7099 sends /rig/* (but /rig/capture/*) to a groove-rig
 running there instead of the canned rig answers, as groove-catalog does: a
@@ -71,7 +72,7 @@ Scenarios, for checking a screen against what a board does:
 
 import time
 START = time.time()
-import json, os, struct, zlib, http.server, socketserver, re
+import copy, json, os, struct, zlib, http.server, socketserver, re
 from urllib.parse import urlparse, parse_qs
 
 EDITION_QUESTION_OPEN = os.environ.get("MOCK_EDITION_QUESTION") == "1"
@@ -262,7 +263,37 @@ def stylus_unmount(s, at):
     open_["unmounted_at"] = at
     return None
 
+# Undo, as groove-catalog's: every inventory write answers with an undo (opaque
+# to the apps), and POST /catalog/styli/undo with it unchanged takes the write
+# back, unless the styli changed since.
+STYLUS_UNDO = {"version": 0, "snapshots": {}}
+
+def stylus_snapshot():
+    return copy.deepcopy((STYLI, STYLUS_GAPS, STYLUS_IDS))
+
+def stylus_undo(body):
+    snapshot = STYLUS_UNDO["snapshots"].get((body.get("before") or {}).get("snapshot"))
+    if snapshot is None or body.get("after") != str(STYLUS_UNDO["version"]):
+        return 400, {"error": "The styli changed since that change; nothing was undone."}
+    styli, gaps, ids = copy.deepcopy(snapshot)
+    STYLI[:] = styli; STYLUS_GAPS[:] = gaps; STYLUS_IDS.update(ids)
+    STYLUS_UNDO["version"] += 1
+    return 200, stylus_inventory()
+
 def stylus_route(method, path, body):
+    """(status code, answer) for a stylus request, with the undo of an inventory write; None for any other path."""
+    if path == "/catalog/styli/undo" and method == "POST": return stylus_undo(body)
+    before = stylus_snapshot()
+    routed = stylus_route_raw(method, path, body)
+    if routed and routed[0] == 200 and method != "GET":
+        STYLUS_UNDO["version"] += 1
+        version = STYLUS_UNDO["version"]
+        if path.startswith("/catalog/styli"):
+            STYLUS_UNDO["snapshots"][version] = before
+            routed = (200, dict(routed[1], undo={"before": {"snapshot": version}, "after": str(version)}))
+    return routed
+
+def stylus_route_raw(method, path, body):
     """(status code, answer) for a /catalog/stylus* or /catalog/styli* request; None for any other path."""
     if path == "/catalog/stylus/catalog" and method == "GET": return 200, stylus_catalog()
     if path == "/catalog/stylus":
