@@ -12,7 +12,7 @@ struct StylusDetailView: View {
 
     var body: some View {
         Group {
-            if let entry = model.inventory?.entry(stylusID) {
+            if let entry = model.inventory?.entry(stylusID), entry.profile.lifecycle != .mounted {
                 content(entry)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -20,7 +20,8 @@ struct StylusDetailView: View {
                         }
                     }
             } else {
-                // Deleted from here: nothing left to show.
+                // Deleted, or put on the turntable (the main screen's card
+                // shows it): nothing left to show here.
                 Color.clear.onAppear { dismiss() }
             }
         }
@@ -66,7 +67,7 @@ struct StylusDetailView: View {
                 StylusPrimaryButton(title: p.lifecycle == .retired ? "Bring It Back" : "Put on the Turntable…") {
                     route = .confirm(p.lifecycle == .retired
                         ? .bringBack(entry)
-                        : .putOn(entry, replacing: model.mounted))
+                        : .putOn(.existing(entry), replacing: model.mounted))
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())

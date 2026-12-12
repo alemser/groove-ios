@@ -49,7 +49,7 @@ struct HiFiView: View {
             .scrollContentBackground(.hidden)
             .grooveScreenBackground()
             .navigationTitle("Hi-Fi")
-            // A stylus notification tap opens Stylus Tracking from outside this tab.
+            // A stylus notification tap opens Stylus from outside this tab.
             .navigationDestination(isPresented: $navigation.isStylusPresented) { StylusView() }
             .onAppear {
                 Task { await loadStylus() }
@@ -116,7 +116,7 @@ private struct StylusCard: View {
             )
         } else {
             IconRow(
-                title: "Stylus Tracking",
+                title: "Stylus",
                 subtitle: unavailable ? "Unavailable" : "Loading…",
                 icon: "record.circle",
                 tint: Brand.teal

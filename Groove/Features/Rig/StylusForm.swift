@@ -204,17 +204,21 @@ struct StylusFormSheet: View {
 
     private var title: String {
         switch target {
-        case .add: "Add Stylus"
+        case .add: "Add a stylus"
         case .edit(let p): "Edit \(p.displayName)"
         case .replace: "Replace Stylus"
         }
     }
 
-    /// A new stylus that goes on the turntable says so on its button.
+    /// A new stylus says what Save does: open the put-on confirmation, or add it.
     private var saveTitle: String {
-        if case .add = target, offersMount, mount { return "Put It on the Turntable" }
+        if case .add = target, offersMount { return Self.addTitle(putOn: mount) }
         return "Save"
     }
+
+    /// The add button of a board with the inventory: opens the put-on
+    /// confirmation, or adds the stylus kept off.
+    static func addTitle(putOn: Bool) -> String { putOn ? "Put It on the Turntable…" : "Add Stylus" }
 }
 
 private extension String {

@@ -4,7 +4,7 @@ import UserNotifications
 enum NotificationDestination: String {
     /// The Library tab, with the "Needs Association" review open.
     case associations
-    /// The Rig tab, on Stylus Tracking.
+    /// The Rig tab, on Stylus.
     case stylus
 
     private static let userInfoKey = "destination"

@@ -20,6 +20,12 @@ struct StylusHistoryView: View {
     @State private var editing: PeriodEdit?
     @State private var removing: StylusMountPeriod?
 
+    /// The period being removed, as the change the owner confirms.
+    private var removal: StylusChange? {
+        guard let removing, let entry = model.inventory?.entry(stylusID) else { return nil }
+        return .removePeriod(removing, of: entry)
+    }
+
     var body: some View {
         Form {
             if let entry = model.inventory?.entry(stylusID) {
@@ -61,7 +67,8 @@ struct StylusHistoryView: View {
                     from: Date().addingTimeInterval(-stylusEarlierDefault),
                     to: Date()
                 ) { from, to in
-                    await model.addPeriod(id: stylusID, from: from, to: to ?? Date())
+                    guard let entry = model.inventory?.entry(stylusID) else { return false }
+                    return await model.addPeriod(to: entry, from: from, to: to ?? Date())
                 }
             case .edit(let period):
                 StylusPeriodSheet(
@@ -70,22 +77,23 @@ struct StylusHistoryView: View {
                     to: period.unmountedAt == nil ? nil : (Format.date(period.unmountedAt) ?? Date()),
                     requiresChange: true
                 ) { from, to in
-                    await model.editPeriod(id: stylusID, period, from: from, to: to)
+                    guard let entry = model.inventory?.entry(stylusID) else { return false }
+                    return await model.editPeriod(of: entry, period, from: from, to: to)
                 }
             }
         }
         .confirmationDialog(
-            "Remove this period?",
+            removal?.confirmation.title ?? "",
             isPresented: $removing.isPresent(),
             titleVisibility: .visible,
-            presenting: removing
-        ) { period in
-            Button("Remove", role: .destructive) {
-                Task { await model.deletePeriod(id: stylusID, mountId: period.id) }
+            presenting: removal
+        ) { change in
+            Button(change.confirmation.confirm, role: .destructive) {
+                Task { await model.perform(change) }
             }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("The records heard in it will count toward no stylus.")
+        } message: { change in
+            Text(change.confirmation.bullets.joined(separator: " "))
         }
     }
 

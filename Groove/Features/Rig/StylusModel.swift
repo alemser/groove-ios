@@ -77,16 +77,29 @@ final class StylusModel {
 
     // MARK: Writes
 
-    /// A new stylus, on the turntable now or stored. A board without the
-    /// inventory registers and mounts it as its one stylus.
+    /// A stylus from the add form, named as sentences name it: its model, from
+    /// the reference catalog when one was picked.
+    func newStylus(_ req: StylusSaveRequest) -> StylusNewStylus {
+        let model = req.model ?? catalog.first { $0.id == req.catalogId }?.model ?? ""
+        return StylusNewStylus(request: req, sentenceName: model, hours: req.initialUsedHours ?? 0)
+    }
+
+    /// The confirmation a new stylus from the add form goes through when it
+    /// is put on; nil when it is written at once (kept off, or a board without
+    /// the inventory, which mounts its one stylus through `add`).
+    func putOnConfirmation(_ req: StylusSaveRequest, mount: Bool) -> StylusChange? {
+        guard mount, inventory != nil else { return nil }
+        return .putOn(.new(newStylus(req)), replacing: mounted)
+    }
+
+    /// A new stylus kept off the turntable: written at once, then Undo. A
+    /// board without the inventory registers and mounts it as its one stylus.
+    /// One put on goes through `perform(.putOn(.new…))`, confirmed first.
     @discardableResult
-    func register(_ req: StylusSaveRequest, mount: Bool) async -> Bool {
-        guard let before = inventory else { return await store { try await $0.putStylusProfile(req) } }
-        return await write({ try await $0.registerStylus(StylusRegisterRequest(stylus: req, mount: mount)) }) { after in
-            guard let added = after.styli.first(where: { before.entry($0.id) == nil }) else { return nil }
-            return added.profile.lifecycle == .mounted
-                ? "\(added.profile.sentenceName) is on."
-                : "The \(added.profile.sentenceName) was added to your styli."
+    func add(_ new: StylusNewStylus) async -> Bool {
+        guard inventory != nil else { return await store { try await $0.putStylusProfile(new.request) } }
+        return await write({ try await $0.registerStylus(StylusRegisterRequest(stylus: new.request, mount: false)) }) { _ in
+            StylusChange.added(new)
         }
     }
 
@@ -110,7 +123,10 @@ final class StylusModel {
     func perform(_ change: StylusChange, at: Date? = nil) async -> Bool {
         let request: (CatalogService) async throws -> StylusWriteAnswer
         switch change {
-        case let .putOn(b, _): request = { try await $0.stylusAction(id: b.id, .mount, at: at) }
+        case let .putOn(.existing(b), _): request = { try await $0.stylusAction(id: b.id, .mount, at: at) }
+        case let .putOn(.new(n), _):
+            request = { try await $0.registerStylus(StylusRegisterRequest(stylus: n.request, mount: true, at: at.map(Format.wire))) }
+        case let .removePeriod(period, x): request = { try await $0.deleteStylusMount(id: x.id, mountId: period.id) }
         case let .takeOff(a): request = { try await $0.stylusAction(id: a.id, .unmount, at: at) }
         case let .wearOut(a): request = { try await $0.stylusAction(id: a.id, .retire, at: at) }
         case let .bringBack(a): request = { try await $0.stylusAction(id: a.id, .unretire) }
@@ -128,20 +144,15 @@ final class StylusModel {
     }
 
     @discardableResult
-    func addPeriod(id: Int64, from: Date, to: Date) async -> Bool {
-        await write({ try await $0.addStylusMount(id: id, from: from, to: to) }) { _ in "The period was added." }
+    func addPeriod(to x: StylusEntry, from: Date, to: Date) async -> Bool {
+        await write({ try await $0.addStylusMount(id: x.id, from: from, to: to) }) { _ in StylusChange.periodAdded(to: x) }
     }
 
     @discardableResult
-    func editPeriod(id: Int64, _ period: StylusMountPeriod, from: Date, to: Date?) async -> Bool {
+    func editPeriod(of x: StylusEntry, _ period: StylusMountPeriod, from: Date, to: Date?) async -> Bool {
         let req = StylusPeriodRequest(editing: period, from: from, to: to)
-        return await write({ try await $0.editStylusMount(id: id, mountId: period.id, req) }) { _ in "The period was saved." }
-    }
-
-    @discardableResult
-    func deletePeriod(id: Int64, mountId: Int64) async -> Bool {
-        await write({ try await $0.deleteStylusMount(id: id, mountId: mountId) }) { _ in
-            "The period was removed. Its records count for no stylus."
+        return await write({ try await $0.editStylusMount(id: x.id, mountId: period.id, req) }) { _ in
+            StylusChange.periodSaved(of: x)
         }
     }
 
@@ -151,10 +162,18 @@ final class StylusModel {
     private var undoMessage: Message?
 
     /// Takes the last change back: the undo goes back exactly as the write
-    /// answered it; the answer is the inventory as it was.
+    /// answered it; the answer is the inventory as it was, told "Undone.".
+    /// A refusal tells the catalog's reason, with no Retry: the inventory
+    /// changed since, and the same undo would be refused again.
     func undo(_ undo: StylusUndo) async {
         dropUndo()
-        _ = await attempt { self.inventory = try await $0.undoStylus(undo) }
+        guard let settings, let messages else { return }
+        do {
+            inventory = try await CatalogService(settings: settings).undoStylus(undo)
+            messages.info(StylusChange.undone)
+        } catch {
+            messages.error(error)
+        }
     }
 
     /// An undo applies only to the inventory its write left: the next write

@@ -288,7 +288,9 @@ def stylus_route(method, path, body):
     if routed and routed[0] == 200 and method != "GET":
         STYLUS_UNDO["version"] += 1
         version = STYLUS_UNDO["version"]
-        if path.startswith("/catalog/styli"):
+        # A delete and a model edit have no undo, like the catalog's answers.
+        whole_stylus = re.fullmatch(r"/catalog/styli/\d+", path) and method in ("PUT", "DELETE")
+        if path.startswith("/catalog/styli") and not whole_stylus:
             STYLUS_UNDO["snapshots"][version] = before
             routed = (200, dict(routed[1], undo={"before": {"snapshot": version}, "after": str(version)}))
     return routed

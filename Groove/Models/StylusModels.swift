@@ -208,13 +208,16 @@ struct StylusSaveRequest: Encodable {
 struct StylusRegisterRequest: Encodable {
     var stylus: StylusSaveRequest
     var mount: Bool
+    /// When it went on (`Format.wire`); absent means now.
+    var at: String? = nil
 
-    private enum CodingKeys: String, CodingKey { case mount }
+    private enum CodingKeys: String, CodingKey { case mount, at }
 
     func encode(to encoder: Encoder) throws {
         try stylus.encode(to: encoder)
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(mount, forKey: .mount)
+        try c.encodeIfPresent(at, forKey: .at)
     }
 }
 

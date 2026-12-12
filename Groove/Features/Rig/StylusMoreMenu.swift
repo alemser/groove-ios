@@ -32,17 +32,23 @@ struct StylusMoreMenu: View {
             if !olderBoard {
                 Section {
                     if entry.profile.lifecycle == .retired {
-                        Button("Bring It Back…") { route = .confirm(.bringBack(entry)) }
+                        Button { route = .confirm(.bringBack(entry)) } label: {
+                            Text("Bring It Back…")
+                            Text("It is put away again, ready to put on.")
+                        }
                     } else {
                         Button(role: .destructive) { route = .confirm(.wearOut(entry)) } label: {
                             Text("Mark as Worn Out…")
-                            if entry.profile.lifecycle == .mounted {
-                                Text("It leaves the turntable and stops counting. You can bring it back later.")
-                            }
+                            Text(entry.profile.lifecycle == .mounted
+                                 ? "It leaves the turntable and stops counting. You can bring it back later."
+                                 : "It leaves the styli you can put on. You can bring it back later.")
                         }
                     }
                     if entry.canDelete {
-                        Button("Delete…", role: .destructive) { route = .confirm(.delete(entry)) }
+                        Button(role: .destructive) { route = .confirm(.delete(entry)) } label: {
+                            Text("Delete…")
+                            Text("It never played a record.")
+                        }
                     }
                 }
             }

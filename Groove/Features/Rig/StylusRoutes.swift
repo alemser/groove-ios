@@ -43,9 +43,14 @@ private struct StylusRouteSheet: View {
                 hasMounted: model.mounted != nil
             ) { req, mount in
                 switch target {
-                case .add: await model.register(req, mount: mount)
-                case .edit(let p): await model.update(id: p.id, req)
-                case .replace: await model.replace(req)
+                case .add:
+                    guard let change = model.putOnConfirmation(req, mount: mount) else {
+                        return await model.add(model.newStylus(req))
+                    }
+                    go(.confirm(change))
+                    return false
+                case .edit(let p): return await model.update(id: p.id, req)
+                case .replace: return await model.replace(req)
                 }
             }
         case .confirm(let change):
@@ -74,7 +79,7 @@ private struct StylusChangeSheet: View {
                 Section("Put on one of your styli") {
                     ForEach(stored) { entry in
                         StylusOpenRow(title: entry.profile.displayName, subtitle: "\(entry.profile.lifecycle.title) · \(entry.hoursLabel)") {
-                            go(.confirm(.putOn(entry, replacing: mounted)))
+                            go(.confirm(.putOn(.existing(entry), replacing: mounted)))
                         }
                     }
                 }

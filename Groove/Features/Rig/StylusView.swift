@@ -111,7 +111,7 @@ struct StylusView: View {
                         }
                     }
                     .pickerStyle(.menu)
-                    Button("Record It") {
+                    Button("Record It…") {
                         guard let entry = choice.wrappedValue.flatMap(inventory.entry) else { return }
                         route = .confirm(.record(gap, to: entry))
                     }
@@ -225,19 +225,30 @@ struct StylusView: View {
 
     // MARK: - First stylus
 
+    /// What the first stylus's button does: open the put-on confirmation, add
+    /// it, or (a board without the inventory) save it as its one stylus.
+    private var firstSaveTitle: String {
+        guard model.inventory != nil else { return "Save Stylus" }
+        return StylusFormSheet.addTitle(putOn: firstMount)
+    }
+
     private var firstSaveSection: some View {
         Section {
             Button {
                 Task {
                     isSaving = true
                     defer { isSaving = false }
-                    if await model.register(firstDraft.request, mount: firstMount) { firstDraft = StylusDraft() }
+                    if let change = model.putOnConfirmation(firstDraft.request, mount: firstMount) {
+                        route = .confirm(change)
+                    } else if await model.add(model.newStylus(firstDraft.request)) {
+                        firstDraft = StylusDraft()
+                    }
                 }
             } label: {
                 HStack {
                     Spacer()
                     if isSaving { ProgressView().tint(Brand.accent).padding(.trailing, 6) }
-                    Text(isSaving ? "Saving…" : "Save Stylus").fontWeight(.semibold)
+                    Text(isSaving ? "Saving…" : firstSaveTitle).fontWeight(.semibold)
                     Spacer()
                 }
             }
@@ -350,7 +361,7 @@ struct StylusPrimaryButton: View {
 }
 
 /// Wear gauge: a track circle with the worn fraction drawn clockwise from 12 o'clock.
-/// The stylus wear ring: full size on Stylus Tracking, compact on the
+/// The stylus wear ring: full size on Stylus, compact on the
 /// Hi-Fi card.
 struct WearRing: View {
     var percent: Double
