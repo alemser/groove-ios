@@ -176,7 +176,8 @@ struct AmplifierRemoteTab: View {
     /// next/prev-input IR code, stepped repeatedly) — a direct-mode amp like
     /// the Denon PMA-600NE has no such button on its remote at all, so
     /// showing these (even disabled) would be offering a control that can
-    /// never mean anything. Mirrors remote.html's same check.
+    /// never mean anything. Mirrors the same check on groove-catalog's web
+    /// Studio Remote page (`catalog-studio-remote.html`).
     private var cycleMode: Bool { (model.amplifier?.inputMode ?? "cycle") != "direct" }
 
     private var inputCard: some View {

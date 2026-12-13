@@ -6,7 +6,8 @@ import SwiftUI
 /// Next/Previous pair, a direct-mode amp (e.g. Denon PMA-600NE) one
 /// "Select <input>" button per input. Those rows exist because of the
 /// profile's inputs, so they can be taught or forgotten but not renamed or
-/// removed (mirrors studio.html's renderAmplifierIRCard).
+/// removed (mirrors `inputButtons` on groove-catalog's web Studio Equipment
+/// page, `catalog-studio-equipment.html`).
 struct AmplifierCommandsView: View {
     let item: RigEquipmentItem
     let ampConfig: RigAmplifierConfig?

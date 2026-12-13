@@ -278,8 +278,7 @@ final class EquipmentRemoteModel {
     /// Registers `action` into `targetId`'s actions list if it isn't there
     /// yet. Learning writes to the codebook regardless of the target's
     /// configured actions, but `GET /status` only reports "learned" for
-    /// actions actually listed there — mirrors studio.html's
-    /// `ensureActionRegistered`. Used for the amplifier's per-input
+    /// actions actually listed there. Used for the amplifier's per-input
     /// `select_<id>` direct-mode actions, which (unlike the fixed transport
     /// actions on other equipment) aren't known ahead of time.
     func ensureActionRegistered(targetId: String, action: String) async {
