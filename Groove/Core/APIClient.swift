@@ -125,7 +125,8 @@ struct APIClient {
     /// on a search the board is still finishing. Same value in Android.
     static let providerSearchTimeout: TimeInterval = 40
 
-    private static let encoder: JSONEncoder = {
+    /// How every request body is encoded, test fixtures included.
+    static let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.keyEncodingStrategy = .convertToSnakeCase
         return e
@@ -171,6 +172,12 @@ struct APIClient {
     /// DELETE to an endpoint that answers with a body the caller reads.
     func delete<T: Decodable>(_ path: String, as type: T.Type) async throws -> T {
         try await send(path, method: "DELETE", body: Optional<Empty>.none)
+    }
+
+    /// A write whose answer the caller reads as raw JSON: part of it (the
+    /// stylus undo) goes back to the board exactly as it came.
+    func sendForData<Body: Encodable>(_ path: String, method: String, body: Body?) async throws -> Data {
+        try await sendRaw(path, method: method, body: body)
     }
 
     /// Posts a pre-built raw JSON body, bypassing the `Encodable` encoder — for the one

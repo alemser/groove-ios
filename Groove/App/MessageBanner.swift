@@ -65,11 +65,11 @@ private struct MessageBannerView: View {
                 .font(.subheadline)
                 .foregroundStyle(Brand.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let retry = message.retry {
-                Button("Retry") {
+            if let action = message.action {
+                Button(action.title) {
                     // Dismissed first: a retry that fails again must be able to say so.
                     messages.dismiss(message)
-                    Task { await retry() }
+                    Task { await action.run() }
                 }
                 .font(.subheadline.weight(.semibold))
                 .tint(Brand.accent)
@@ -88,7 +88,7 @@ private struct MessageBannerView: View {
         .accessibilityHint("Double-tap to dismiss")
         .task {
             UIAccessibility.post(notification: .announcement, argument: message.text)
-            try? await Task.sleep(for: message.isError ? Self.errorDuration : Self.infoDuration)
+            try? await Task.sleep(for: message.isError ? Self.errorDuration : message.action != nil ? Self.undoDuration : Self.infoDuration)
             messages.dismiss(message)
         }
     }
@@ -97,4 +97,7 @@ private struct MessageBannerView: View {
     /// only needs a glance. Android's snackbar durations (Long, Short) are of the same order.
     private static let errorDuration: Duration = .seconds(8)
     private static let infoDuration: Duration = .seconds(4)
+    /// Chosen: a change told with Undo stays about 6 s, long enough to read the
+    /// result and reach Undo, short enough not to linger. Same in groove-android.
+    private static let undoDuration: Duration = .seconds(6)
 }

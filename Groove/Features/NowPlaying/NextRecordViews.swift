@@ -56,7 +56,7 @@ extension View {
     ) -> some View {
         confirmationDialog(
             title,
-            isPresented: Binding(get: { starts.wrappedValue != nil }, set: { if !$0 { starts.wrappedValue = nil } }),
+            isPresented: starts.isPresent(),
             titleVisibility: .visible,
             presenting: starts.wrappedValue
         ) { options in

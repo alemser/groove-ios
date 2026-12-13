@@ -79,7 +79,7 @@ struct ArrangeRemoteView: View {
                 Button("Add") { Task { await addPanel() } }
                 Button("Cancel", role: .cancel) {}
             }
-            .alert("Rename Panel", isPresented: Binding(get: { renamingPanel != nil }, set: { if !$0 { renamingPanel = nil } })) {
+            .alert("Rename Panel", isPresented: $renamingPanel.isPresent()) {
                 TextField("Name", text: $panelName)
                 Button("Save") { Task { await renamePanel() } }
                 Button("Cancel", role: .cancel) { renamingPanel = nil }

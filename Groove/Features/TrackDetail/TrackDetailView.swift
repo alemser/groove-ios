@@ -70,7 +70,7 @@ struct TrackDetailView: View {
             }
             .confirmationDialog(
                 "This isn't the right song?",
-                isPresented: Binding(get: { rejectTarget != nil }, set: { if !$0 { rejectTarget = nil } }),
+                isPresented: $rejectTarget.isPresent(),
                 titleVisibility: .visible
             ) {
                 Button("Search for the Correct Song") {

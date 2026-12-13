@@ -205,7 +205,7 @@ struct EditReleaseView: View {
         .scrollContentBackground(.hidden)
         .alert(
             "Save anyway?",
-            isPresented: Binding(get: { model.forceSavePrompt != nil }, set: { if !$0 { model.forceSavePrompt = nil } }),
+            isPresented: $model.forceSavePrompt.isPresent(),
             presenting: model.forceSavePrompt
         ) { _ in
             Button("Save Anyway", role: .destructive) { Task { await save(force: true) } }
@@ -225,7 +225,7 @@ struct EditReleaseView: View {
         }
         .confirmationDialog(
             pendingTrackActionTitle,
-            isPresented: Binding(get: { pendingTrackAction != nil }, set: { if !$0 { pendingTrackAction = nil } }),
+            isPresented: $pendingTrackAction.isPresent(),
             titleVisibility: .visible
         ) {
             if let action = pendingTrackAction {

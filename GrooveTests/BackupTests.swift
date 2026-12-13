@@ -106,7 +106,7 @@ final class BackupTests: XCTestCase {
             await model.restore(file, updates: UpdateCenter())
         }
         XCTAssertEqual(messages.current?.text, "Something is playing. Restore once it ends.")
-        XCTAssertNil(messages.current?.retry, "a failed restore offers Retry")
+        XCTAssertNil(messages.current?.action, "a failed restore offers Retry")
     }
 
     /// The board answers the restore with its status: that is what the restore is over
