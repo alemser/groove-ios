@@ -8,12 +8,22 @@ import UIKit
 final class MessageBannerWindow {
     private static var window: UIWindow?
 
+    /// Hides the status bar and the home indicator. This window is above the app's,
+    /// so UIKit asks it, not the app's screens, whether to show them: the
+    /// full-screen Now Playing display sets this while it is open.
+    static var hidesSystemOverlays = false {
+        didSet {
+            window?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
+            window?.rootViewController?.setNeedsUpdateOfHomeIndicatorAutoHidden()
+        }
+    }
+
     /// Installs the window once, on the scene the app runs in.
     static func install(_ messages: MessageCenter) {
         guard window == nil,
               let scene = UIApplication.shared.connectedScenes.first(where: { $0 is UIWindowScene }) as? UIWindowScene
         else { return }
-        let host = UIHostingController(rootView: MessageBannerHost().environment(messages))
+        let host = BannerHostingController(rootView: AnyView(MessageBannerHost().environment(messages)))
         host.view.backgroundColor = .clear
         let banner = PassthroughWindow(windowScene: scene)
         banner.windowLevel = .alert + 1
@@ -21,6 +31,13 @@ final class MessageBannerWindow {
         banner.isHidden = false
         window = banner
     }
+}
+
+/// The banner's host, answering for the status bar and home indicator as
+/// `MessageBannerWindow.hidesSystemOverlays` says.
+private final class BannerHostingController: UIHostingController<AnyView> {
+    override var prefersStatusBarHidden: Bool { MessageBannerWindow.hidesSystemOverlays }
+    override var prefersHomeIndicatorAutoHidden: Bool { MessageBannerWindow.hidesSystemOverlays }
 }
 
 /// Touches that land on no banner fall through to the app below.

@@ -95,26 +95,9 @@ struct CatalogSessionView: View {
     }
 
     private var progress: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { context in
-            let pos = model.interpolatedPositionMs(at: context.date)
-            let dur = model.livePlayback?.durationMs ?? 0
-            VStack(spacing: 4) {
-                ProgressView(value: fraction(pos: pos, dur: dur))
-                    .tint(Brand.teal)
-                HStack {
-                    Text(Format.duration(pos))
-                    Spacer()
-                    Text(dur > 0 ? Format.duration(dur) : "—")
-                }
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(Brand.muted)
-            }
+        PlaybackProgress(durationMs: model.livePlayback?.durationMs, style: .compact) {
+            model.interpolatedPositionMs(at: $0)
         }
-    }
-
-    private func fraction(pos: Int64?, dur: Int64) -> Double {
-        guard let pos, dur > 0 else { return 0 }
-        return min(1, max(0, Double(pos) / Double(dur)))
     }
 
     private var tracklistList: some View {

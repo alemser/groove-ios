@@ -22,6 +22,25 @@ enum Brand {
     static let accent = teal
 }
 
+/// groove-display's Now Playing palette, for the phone's full-screen display
+/// that mirrors the panel. The panel's values live in groove-display
+/// `internal/fbui/render.go` (taken from its page's CSS); change both together.
+/// Android: `DisplayPalette` in `Theme.kt`.
+enum DisplayPalette {
+    static let bg = Color(hex: 0x06080E)
+    static let text = Color(hex: 0xEEF1F8)
+    static let artist = Color(hex: 0xAAB5D4)
+    static let album = Color(hex: 0x8D9AB8)
+    static let time = Color(hex: 0x7F8CB0)
+    static let fillA = Color(hex: 0x4A9EFF)
+    static let fillB = Color(hex: 0x73D4FF)
+    static let track = Color(hex: 0x4A5F8B, alpha: 0.22)
+    static let trackEdge = Color(hex: 0x495E8A, alpha: 0.4)
+    static let brand = Color(hex: 0x7A8EBC, alpha: 0.85)
+    static let idleSeconds = Color(hex: 0x7A8EBC, alpha: 0.75)
+    static let idleDate = Color(hex: 0xB0BEDC, alpha: 0.8)
+}
+
 extension Color {
     init(hex: UInt32, alpha: Double = 1) {
         self.init(

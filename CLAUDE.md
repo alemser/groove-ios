@@ -84,7 +84,11 @@ Respond in **Portuguese (pt-BR)**. Code, comments, commit messages, and docs sta
   (taking the answer, reading again, closing the sheet) goes inside the closure. A write that
   must not run twice passes `retry: false` (every stylus write: one that timed out may have been
   written, and a Retry would register the stylus again). It shows as a banner in a window of its own above every sheet
-  (`App/MessageBanner.swift`); Android shows the same messages as a snackbar. A failed primary
+  (`App/MessageBanner.swift`); Android shows the same messages as a snackbar. Because that window
+  is above the app's, UIKit asks it, not the screen showing, whether to hide the status bar and
+  home indicator: a SwiftUI `.statusBarHidden()` anywhere in the app does nothing. A screen that
+  needs them hidden sets `MessageBannerWindow.hidesSystemOverlays` (the full-screen Now Playing
+  display, `Features/NowPlaying/NowPlayingDisplayView.swift`). A failed primary
   fetch keeps `ErrorStateView`, a wrong form value stays under its field. No screen draws its own
   red line.
 - `Core/UpdateCenter.swift` — the connected board's update status (groove-updater, through

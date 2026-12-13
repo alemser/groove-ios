@@ -8,6 +8,7 @@ struct NowPlayingView: View {
     @Environment(NowPlayingModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var showInfo = false
+    @State private var isFocused = false
 
     var body: some View {
         NavigationStack {
@@ -38,6 +39,15 @@ struct NowPlayingView: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
+                            isFocused = true
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .foregroundStyle(Brand.muted)
+                        }
+                        .accessibilityLabel("Focus")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
                             dismiss()
                         } label: {
                             Image(systemName: "xmark.circle.fill")
@@ -51,6 +61,11 @@ struct NowPlayingView: View {
                         RecognitionInfoSheet(playback: pb)
                     }
                 }
+                // Focus: this screen as Oceano's display, for a phone left in
+                // the room. Closing it comes back here.
+                .fullScreenCover(isPresented: $isFocused) {
+                    NowPlayingDisplayView()
+                }
         }
         .presentationDragIndicator(.visible)
     }
@@ -59,10 +74,8 @@ struct NowPlayingView: View {
     private var content: some View {
         if !model.hasLoadedOnce {
             LoadingView(label: "Connecting…")
-        } else if let stream = model.streaming {
-            streaming(stream)
-        } else if let pb = model.status?.playback, pb.active {
-            playing(pb)
+        } else if let track = model.track {
+            playing(track)
         } else {
             VStack(spacing: 0) {
                 editionNotice
@@ -95,10 +108,10 @@ struct NowPlayingView: View {
         VStack(spacing: 16) {
             Artwork(raw: nil, cornerRadius: 60, isRecognizing: true)
                 .frame(width: 120, height: 120)
-            Text("Recognizing…")
+            Text(NowPlayingTrack.recognizingTitle)
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(Brand.text)
-            Text("Matching the record — a few seconds")
+            Text(NowPlayingTrack.recognizingDetail)
                 .font(.subheadline)
                 .foregroundStyle(Brand.muted)
                 .multilineTextAlignment(.center)
@@ -107,26 +120,30 @@ struct NowPlayingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func playing(_ pb: Playback) -> some View {
+    /// A record playing or a stream: the stream shows as it comes, with
+    /// nothing recognised and nothing in the library to open.
+    private func playing(_ track: NowPlayingTrack) -> some View {
         ScrollView {
             VStack(spacing: 18) {
                 editionNotice
-                Artwork(raw: pb.artworkUrl, cornerRadius: 20, label: artworkLabel(pb), isRecognizing: pb.isRecognizing)
+                Artwork(raw: track.artworkUrl, cornerRadius: 20, label: track.artworkLabel, isRecognizing: track.isRecognizing)
                     .frame(maxWidth: 300, maxHeight: 300)
                     .aspectRatio(1, contentMode: .fit)
                     .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
                     .padding(.top, 4)
 
                 VStack(spacing: 6) {
-                    Text(pb.title?.nonEmpty ?? (pb.isRecognizing ? "Recognizing…" : "Unknown title"))
+                    Text(track.title)
                         .font(.title2.bold())
                         .multilineTextAlignment(.center)
                         .foregroundStyle(Brand.text)
-                    Text(pb.artist?.nonEmpty ?? (pb.isRecognizing ? "Matching the record — a few seconds" : "Unknown artist"))
-                        .font(.title3)
-                        .foregroundStyle(Brand.teal)
-                        .multilineTextAlignment(.center)
-                    if let album = pb.album?.nonEmpty {
+                    if let artist = track.artist {
+                        Text(artist)
+                            .font(.title3)
+                            .foregroundStyle(Brand.teal)
+                            .multilineTextAlignment(.center)
+                    }
+                    if let album = track.album {
                         Text(album)
                             .font(.subheadline)
                             .foregroundStyle(Brand.muted)
@@ -135,15 +152,10 @@ struct NowPlayingView: View {
                 }
                 .padding(.horizontal)
 
-                HStack(spacing: 8) {
-                    MediaFormatBadge(raw: pb.mediaFormat, labeled: true)
-                    if let position = Format.trackPosition(pb.trackPosition) {
-                        Badge(text: position, color: Brand.muted)
-                    }
-                }
+                NowPlayingBadges(kind: track.kind)
 
-                progress(durationMs: pb.durationMs)
-
+                PlaybackProgress(durationMs: track.durationMs) { model.interpolatedPositionMs(at: $0) }
+                    .padding(.horizontal)
             }
             .padding()
             .frame(maxWidth: 520)
@@ -151,7 +163,7 @@ struct NowPlayingView: View {
         }
         .refreshable { await model.refresh(CatalogService(settings: settings)) }
         .safeAreaInset(edge: .bottom) {
-            if let trackId = pb.trackId, trackId > 0 {
+            if let trackId = track.trackId {
                 NavigationLink {
                     TrackDetailView(trackId: trackId)
                 } label: {
@@ -169,78 +181,6 @@ struct NowPlayingView: View {
                 .background(.ultraThinMaterial)
             }
         }
-    }
-
-    private func artworkLabel(_ pb: Playback) -> String {
-        [pb.title?.nonEmpty, pb.artist?.nonEmpty].compactMap { $0 }.joined(separator: " by ")
-    }
-
-    /// What AirPlay or Bluetooth is playing: shown as it comes, with nothing
-    /// recognised and nothing in the library to open.
-    private func streaming(_ s: StreamingPlayback) -> some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                editionNotice
-                Artwork(raw: s.artworkUrl, cornerRadius: 20,
-                        label: [s.title?.nonEmpty, s.artist?.nonEmpty].compactMap { $0 }.joined(separator: " by "))
-                    .frame(maxWidth: 300, maxHeight: 300)
-                    .aspectRatio(1, contentMode: .fit)
-                    .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
-                    .padding(.top, 4)
-
-                VStack(spacing: 6) {
-                    Text(s.title?.nonEmpty ?? s.sourceLabel)
-                        .font(.title2.bold())
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(Brand.text)
-                    if let artist = s.artist?.nonEmpty {
-                        Text(artist)
-                            .font(.title3)
-                            .foregroundStyle(Brand.teal)
-                            .multilineTextAlignment(.center)
-                    }
-                    if let album = s.album?.nonEmpty {
-                        Text(album)
-                            .font(.subheadline)
-                            .foregroundStyle(Brand.muted)
-                            .multilineTextAlignment(.center)
-                    }
-                }
-                .padding(.horizontal)
-
-                Badge(text: s.sourceLabel, color: Brand.ok)
-
-                progress(durationMs: s.durationMs)
-            }
-            .padding()
-            .frame(maxWidth: 520)
-            .frame(maxWidth: .infinity)
-        }
-        .refreshable { await model.refresh(CatalogService(settings: settings)) }
-    }
-
-    private func progress(durationMs: Int64?) -> some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { context in
-            let pos = model.interpolatedPositionMs(at: context.date)
-            let dur = durationMs ?? 0
-            VStack(spacing: 6) {
-                ProgressView(value: fraction(pos: pos, dur: dur))
-                    .tint(Brand.teal)
-                HStack {
-                    Text(Format.duration(pos))
-                    Spacer()
-                    Text(dur > 0 ? Format.duration(dur) : "—")
-                }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(Brand.muted)
-            }
-            .padding(.horizontal)
-        }
-    }
-
-    private func fraction(pos: Int64?, dur: Int64) -> Double {
-        guard let pos, dur > 0 else { return 0 }
-        return min(1, max(0, Double(pos) / Double(dur)))
     }
 
     private var idle: some View {
@@ -280,5 +220,25 @@ struct NowPlayingView: View {
             .frame(maxWidth: 520)
         }
         .transition(.opacity)
+    }
+}
+
+/// What plays, as pills: a record's format and side/track, or the stream's
+/// name. The sheet and the full-screen display both show them.
+struct NowPlayingBadges: View {
+    let kind: NowPlayingTrack.Kind
+
+    var body: some View {
+        switch kind {
+        case let .record(mediaFormat, trackPosition):
+            HStack(spacing: 8) {
+                MediaFormatBadge(raw: mediaFormat, labeled: true)
+                if let position = Format.trackPosition(trackPosition) {
+                    Badge(text: position, color: Brand.muted)
+                }
+            }
+        case let .stream(label):
+            Badge(text: label, color: Brand.ok)
+        }
     }
 }
