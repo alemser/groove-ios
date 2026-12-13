@@ -91,7 +91,7 @@ struct StylusMetrics: Decodable {
     /// one place it is worked out; groove-android and the Studio do the same.
     var lifeLeftPercent: Int { max(0, Int((100 - wearPercent).rounded())) }
 
-    /// "82% life left": the Home and Hi-Fi summaries.
+    /// "82% life left": the Home summary (Hi-Fi shows it in its ring).
     var lifeLeftLabel: String { "\(lifeLeftPercent)% life left" }
 
     /// Whether the replacement reminder is due at `thresholdLeftPercent`.

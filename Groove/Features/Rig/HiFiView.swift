@@ -86,8 +86,7 @@ private struct StylusCard: View {
                     Text(profile.displayName)
                         .font(.headline)
                         .foregroundStyle(Brand.text)
-                    // As the Studio's Home: the hours stay beside the percent.
-                    Text("\(m.lifeLeftLabel) · about \(Format.hours(m.remainingHours, fractionDigits: 0)) left")
+                    Text("\(Format.hours(m.remainingHours, fractionDigits: 0)) left of \(profile.lifetimeHours.formatted()) h")
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(Brand.muted)
                     Text(m.state.title)
