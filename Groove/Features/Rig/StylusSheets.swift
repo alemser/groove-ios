@@ -27,8 +27,11 @@ struct StylusSheet<Content: View>: View {
                     if let save {
                         ToolbarItem(placement: .confirmationAction) {
                             Button(saveTitle) {
+                                // Busy from the tap itself: a second tap before
+                                // the write starts must not send it twice.
+                                guard !isSaving else { return }
+                                isSaving = true
                                 Task {
-                                    isSaving = true
                                     defer { isSaving = false }
                                     if await save() { dismiss() }
                                 }
@@ -40,11 +43,6 @@ struct StylusSheet<Content: View>: View {
         }
     }
 }
-
-/// Chosen: how far back an "earlier" moment starts, in a confirmation and for
-/// a new past period: an hour, already in the past and a few turns of the
-/// picker from most corrections the same day. Same value in groove-android.
-let stylusEarlierDefault: TimeInterval = 60 * 60
 
 /// A change the owner confirms before it happens: what happens to each
 /// stylus's hours, when it happened (just now, or earlier), and the action in
@@ -86,13 +84,18 @@ struct StylusConfirmSheet: View {
             }
             Section {
                 Button(role: confirmation.destructive ? .destructive : nil) {
+                    guard !isSaving else { return }
+                    isSaving = true
                     Task {
-                        isSaving = true
                         defer { isSaving = false }
                         if await run(earlier ? at : nil) { dismiss() }
                     }
                 } label: {
-                    Text(confirmation.confirm).fontWeight(.semibold).frame(maxWidth: .infinity)
+                    HStack {
+                        if isSaving { ProgressView().padding(.trailing, 6) }
+                        Text(confirmation.confirm).fontWeight(.semibold)
+                    }
+                    .frame(maxWidth: .infinity)
                 }
                 .disabled(isSaving)
             }
@@ -143,7 +146,7 @@ struct StylusPeriodSheet: View {
                     LabeledContent("Off", value: "Still on")
                 }
             } footer: {
-                Text("Times are when the stylus went on and came off the turntable. Records heard in that period count toward it.")
+                Text("Times are when the stylus went on and came off the turntable. Records heard in that period count for it.")
                     .foregroundStyle(Brand.muted)
             }
         }

@@ -9,6 +9,24 @@ struct Message: Identifiable {
     let isError: Bool
     /// A button beside the text: Retry on a failure, Undo after a change.
     var action: MessageAction? = nil
+
+    /// How long it stays on screen; nil: until it is dismissed or replaced.
+    /// While VoiceOver runs, a message with an action stays, so the person
+    /// can reach Undo or Retry at their own pace (Android: an indefinite
+    /// snackbar with TalkBack on).
+    func displayDuration(voiceOverRunning: Bool) -> Duration? {
+        if action != nil, voiceOverRunning { return nil }
+        if isError { return Self.errorDuration }
+        return action != nil ? Self.undoDuration : Self.infoDuration
+    }
+
+    /// Chosen: an error stays long enough to be read and acted on; an acknowledgement
+    /// only needs a glance. Android's snackbar durations (Long, Short) are of the same order.
+    private static let errorDuration: Duration = .seconds(8)
+    private static let infoDuration: Duration = .seconds(4)
+    /// Chosen: a change told with Undo stays about 6 s, long enough to read the
+    /// result and reach Undo, short enough not to linger. Same in groove-android.
+    private static let undoDuration: Duration = .seconds(6)
 }
 
 struct MessageAction {
@@ -56,7 +74,8 @@ final class MessageCenter {
 
     /// Runs something the person asked for: its result, or nil when it failed. A failure is
     /// told here, and its Retry runs the same thing again; `retry` false: no Retry, for
-    /// something that would fail the same way again (an undo refused).
+    /// something that would fail the same way again (an undo refused) or must not run twice
+    /// (a write that timed out may have happened).
     @discardableResult
     func attempt<T>(retry: Bool = true, _ action: @escaping @MainActor () async throws -> T) async -> T? {
         do {

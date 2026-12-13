@@ -49,9 +49,14 @@ private struct MessageBannerHost: View {
     }
 }
 
+/// One message. Only its × or a swipe up dismisses it: a tap on the text does
+/// nothing, so a tap meant for Undo that lands beside it doesn't lose the Undo.
+/// VoiceOver reads it as one element whose action (Undo, Retry) and dismissal
+/// are named actions.
 private struct MessageBannerView: View {
     let message: Message
     @Environment(MessageCenter.self) private var messages
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     var body: some View {
         HStack(spacing: 10) {
@@ -59,45 +64,54 @@ private struct MessageBannerView: View {
             if message.isError {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(Brand.warn)
-                    .accessibilityLabel("Error")
             }
             Text(message.text)
                 .font(.subheadline)
                 .foregroundStyle(Brand.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let action = message.action {
-                Button(action.title) {
-                    // Dismissed first: a retry that fails again must be able to say so.
-                    messages.dismiss(message)
-                    Task { await action.run() }
-                }
-                .font(.subheadline.weight(.semibold))
-                .tint(Brand.accent)
+                Button(action.title) { run(action) }
+                    .font(.subheadline.weight(.semibold))
+                    .tint(Brand.accent)
             }
+            Button {
+                messages.dismiss(message)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Brand.muted)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .background(Brand.cardElevated, in: RoundedRectangle(cornerRadius: 14))
         .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
-        .contentShape(Rectangle())
-        .onTapGesture { messages.dismiss(message) }
         .gesture(DragGesture(minimumDistance: 12).onEnded { drag in
             if drag.translation.height < 0 { messages.dismiss(message) }
         })
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Double-tap to dismiss")
-        .task {
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(message.isError ? "Error: \(message.text)" : message.text)
+        .accessibilityActions {
+            if let action = message.action {
+                Button(action.title) { run(action) }
+            }
+            Button("Dismiss") { messages.dismiss(message) }
+        }
+        .task(id: voiceOver) {
             UIAccessibility.post(notification: .announcement, argument: message.text)
-            try? await Task.sleep(for: message.isError ? Self.errorDuration : message.action != nil ? Self.undoDuration : Self.infoDuration)
+            guard let duration = message.displayDuration(voiceOverRunning: voiceOver) else { return }
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
             messages.dismiss(message)
         }
     }
 
-    /// Chosen: an error stays long enough to be read and acted on; an acknowledgement
-    /// only needs a glance. Android's snackbar durations (Long, Short) are of the same order.
-    private static let errorDuration: Duration = .seconds(8)
-    private static let infoDuration: Duration = .seconds(4)
-    /// Chosen: a change told with Undo stays about 6 s, long enough to read the
-    /// result and reach Undo, short enough not to linger. Same in groove-android.
-    private static let undoDuration: Duration = .seconds(6)
+    private func run(_ action: MessageAction) {
+        // Dismissed first: a retry that fails again must be able to say so.
+        messages.dismiss(message)
+        Task { await action.run() }
+    }
 }

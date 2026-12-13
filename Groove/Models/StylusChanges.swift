@@ -1,8 +1,16 @@
 import Foundation
 
 // Every owner-facing stylus sentence is written here, once, and is the same
-// on groove-android and the Studio page (one string set, rule 25). Buttons
-// are title case on iOS.
+// on groove-android and the Studio page (one string set, rule 25), in
+// sentence case, buttons included.
+
+/// Lines more than one stylus screen shows.
+enum StylusText {
+    static let noneOnTitle = "No stylus on the turntable"
+    static let noneOnLine = "Records you play now count for no stylus."
+    /// The caption under the turntable card and the Hi-Fi stylus card.
+    static let countedFrom = "Counted from the vinyl Oceano recognised."
+}
 
 // MARK: - Changes the owner confirms
 
@@ -48,7 +56,7 @@ enum StylusCandidate {
 
 /// A change to the styli the owner confirms first: one builder for every
 /// confirmation and for the result told after it (`doneMessage`).
-enum StylusChange {
+enum StylusChange: Identifiable {
     /// `replacing`: the stylus on the turntable now, which comes off.
     case putOn(StylusCandidate, replacing: StylusEntry?)
     case takeOff(StylusEntry)
@@ -63,6 +71,9 @@ enum StylusChange {
     static let noStylusFromNow = "Records you play from then on count for no stylus until you put one on."
     static let stopsCounting = "It stops counting and leaves the list of styli you can put on. You can bring it back later."
 
+    /// A sheet's identity: one change of each wording is on screen at a time.
+    var id: String { confirmation.title }
+
     var confirmation: StylusConfirmation {
         switch self {
         case let .putOn(b, a):
@@ -73,14 +84,14 @@ enum StylusChange {
                 title: "Put the \(b.sentenceName) on the turntable?",
                 bullets: bullets,
                 whenQuestion: a == nil ? "When did you put it on?" : "When did you swap them?",
-                confirm: a == nil ? "Put It on the Turntable" : "Swap Stylus"
+                confirm: a == nil ? "Put it on the turntable" : "Swap stylus"
             )
         case let .takeOff(a):
             return StylusConfirmation(
                 title: "Take the \(a.profile.sentenceName) off the turntable?",
                 bullets: [Self.putAway(a), Self.noStylusFromNow],
                 whenQuestion: "When did you take it off?",
-                confirm: "Take It Off"
+                confirm: "Take it off"
             )
         case let .wearOut(x):
             let name = x.profile.sentenceName
@@ -91,7 +102,7 @@ enum StylusChange {
                 title: "Mark the \(name) as worn out?",
                 bullets: bullets,
                 whenQuestion: "When did it wear out?",
-                confirm: "Mark as Worn Out",
+                confirm: "Mark as worn out",
                 destructive: true
             )
         case let .bringBack(x):
@@ -99,7 +110,7 @@ enum StylusChange {
                 title: "Bring the \(x.profile.sentenceName) back?",
                 bullets: ["It is put away again with its \(x.hoursLabel), ready to put on."],
                 whenQuestion: nil,
-                confirm: "Bring It Back"
+                confirm: "Bring it back"
             )
         case let .record(gap, x):
             let name = x.profile.sentenceName
@@ -108,7 +119,7 @@ enum StylusChange {
                 ? ["The \(name) goes on the turntable from \(Format.absolute(gap.from)): the \(h) played since count for it (now \(x.hoursLabel)).",
                    "Records you play from now on count for it too."]
                 : ["The \(h) played \(gap.span) count for the \(name) (now \(x.hoursLabel))."]
-            return StylusConfirmation(title: "Count \(h) for the \(name)?", bullets: bullets, whenQuestion: nil, confirm: "Record It")
+            return StylusConfirmation(title: "Count \(h) for the \(name)?", bullets: bullets, whenQuestion: nil, confirm: "Record it")
         case let .delete(x):
             return StylusConfirmation(
                 title: "Delete the \(x.profile.sentenceName)?",

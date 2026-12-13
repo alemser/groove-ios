@@ -8,9 +8,8 @@ struct HiFiView: View {
     @Environment(NavigationState.self) private var navigation
     @Environment(MessageCenter.self) private var messages
 
-    @State private var stylus: StylusState?
+    @State private var stylus: StylusSummary?
     @State private var stylusUnavailable = false
-    @State private var styliRegistered: Bool?
     @State private var remote = RemoteControlModel()
 
     var body: some View {
@@ -21,12 +20,12 @@ struct HiFiView: View {
                     NavigationLink {
                         StylusView()
                     } label: {
-                        StylusCard(state: stylus, styliRegistered: styliRegistered, unavailable: stylusUnavailable)
+                        StylusCard(summary: stylus, unavailable: stylusUnavailable)
                     }
                 } header: {
                     Text("Stylus")
                 } footer: {
-                    Text("Counted automatically from recognised vinyl plays.")
+                    Text(StylusText.countedFrom)
                         .foregroundStyle(Brand.muted)
                 }
 
@@ -61,31 +60,27 @@ struct HiFiView: View {
 
     private func loadStylus() async {
         guard settings.isConfigured else { return }
-        let service = CatalogService(settings: settings)
         do {
-            stylus = try await service.stylusState()
+            stylus = try await CatalogService(settings: settings).stylusSummary(keeping: stylus)
             stylusUnavailable = false
-            styliRegistered = (try? await service.stylusInventory()).map { !$0.styli.isEmpty } ?? styliRegistered
         } catch {
             stylusUnavailable = stylus == nil
         }
     }
 }
 
-/// The stylus at a glance: the wear ring, the cartridge, the hours left and
+/// The stylus at a glance: the life left ring, the stylus, its life left and
 /// its condition. With styli registered but none on the turntable, that no
 /// stylus is on; before any is set up, an invitation to add one.
 private struct StylusCard: View {
-    let state: StylusState?
-    /// From the inventory; nil on a board without one.
-    let styliRegistered: Bool?
+    let summary: StylusSummary?
     let unavailable: Bool
 
     var body: some View {
-        if let state, let profile = state.profile {
-            let m = state.metrics
+        if let summary, let profile = summary.state.profile {
+            let m = summary.state.metrics
             HStack(spacing: 16) {
-                WearRing(percent: m.wearPercent, color: m.state.color, compact: true)
+                LifeLeftRing(metrics: m, compact: true)
                     .frame(width: 76, height: 76)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(profile.displayName)
@@ -100,16 +95,11 @@ private struct StylusCard: View {
                 }
             }
             .padding(.vertical, 8)
-        } else if state != nil, styliRegistered == true {
+        } else if summary?.noneOn == true {
+            StylusNoneOnRow()
+        } else if summary != nil {
             IconRow(
-                title: "No Stylus on the Turntable",
-                subtitle: "Records played now count toward no stylus",
-                icon: "record.circle",
-                tint: Brand.warn
-            )
-        } else if state != nil {
-            IconRow(
-                title: "Add Your Cartridge",
+                title: "Add a stylus",
                 subtitle: "Oceano tracks its wear from what you play",
                 icon: "record.circle",
                 tint: Brand.teal
@@ -122,5 +112,17 @@ private struct StylusCard: View {
                 tint: Brand.teal
             )
         }
+    }
+}
+
+/// Styli are registered but none is on the turntable: the Hi-Fi card and Home's row.
+struct StylusNoneOnRow: View {
+    var body: some View {
+        IconRow(
+            title: StylusText.noneOnTitle,
+            subtitle: StylusText.noneOnLine,
+            icon: "record.circle",
+            tint: Brand.warn
+        )
     }
 }

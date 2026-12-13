@@ -81,7 +81,9 @@ Respond in **Portuguese (pt-BR)**. Code, comments, commit messages, and docs sta
 - `Core/MessageCenter.swift` is the one channel for an action that failed (save, delete, a rig
   button) and for a short acknowledgement: `messages.attempt { … }` runs a write and offers Retry
   when it fails. Retry runs the closure again and nothing else, so what must follow a success
-  (taking the answer, reading again, closing the sheet) goes inside the closure. It shows as a banner in a window of its own above every sheet
+  (taking the answer, reading again, closing the sheet) goes inside the closure. A write that
+  must not run twice passes `retry: false` (every stylus write: one that timed out may have been
+  written, and a Retry would register the stylus again). It shows as a banner in a window of its own above every sheet
   (`App/MessageBanner.swift`); Android shows the same messages as a snackbar. A failed primary
   fetch keeps `ErrorStateView`, a wrong form value stays under its field. No screen draws its own
   red line.
