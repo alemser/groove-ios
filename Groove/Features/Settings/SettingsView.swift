@@ -132,24 +132,17 @@ struct SettingsView: View {
         .onAppear { Task { await updates.refresh() } }
     }
 
-    /// Now Playing as a display, for a phone left in the room as the board's screen.
+    /// Whether the phone sleeps while Now Playing is in focus, as the board's screen in the room.
     private var nowPlayingSection: some View {
         @Bindable var settings = settings
         return Section {
-            Toggle(isOn: $settings.nowPlayingDisplay) {
-                Label("Full-Screen Display", systemImage: "rectangle.inset.filled")
-            }
-            if settings.nowPlayingDisplay {
-                Toggle(isOn: $settings.nowPlayingKeepScreenOn) {
-                    Label("Keep Screen On", systemImage: "sun.max")
-                }
+            Toggle(isOn: $settings.nowPlayingKeepScreenOn) {
+                Label("Keep Screen On", systemImage: "sun.max")
             }
         } header: {
             Text("Now Playing")
         } footer: {
-            Text(settings.nowPlayingDisplay
-                 ? "Now Playing fills the screen like Oceano's display, upright or sideways, and shows the clock when nothing plays. Tap it to close."
-                 : "Use this phone as Oceano's display: Now Playing fills the screen, with nothing else on it.")
+            Text("Focus on Now Playing fills the screen like Oceano's display, to leave the phone in the room as its screen. With this on, the phone doesn't sleep while it shows.")
                 .foregroundStyle(Brand.muted)
         }
         .tint(Brand.accent)

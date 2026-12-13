@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Now Playing as a display, for a phone left in the room as the board's
-/// screen (Settings → Now Playing). It mirrors groove-display's panel: the
+/// Now Playing in focus (its toolbar's Focus button): the screen as a display,
+/// for a phone left in the room as the board's screen. It mirrors groove-display's panel: the
 /// cover with the track beside it in landscape, above it in portrait, in the
 /// panel's palette, and the panel's clock when nothing plays. Nothing on it
 /// asks for a tap: a tap only shows the close button for a moment. While it is

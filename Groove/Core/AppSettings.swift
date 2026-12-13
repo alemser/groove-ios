@@ -11,7 +11,6 @@ final class AppSettings {
     private static let schemeKey = "catalog.scheme"
     private static let deviceNameKey = "catalog.deviceName"
     private static let recognitionSetupPutOffKey = "recognitionSetupPutOff"
-    private static let nowPlayingDisplayKey = "nowPlaying.display"
     private static let nowPlayingKeepScreenOnKey = "nowPlaying.keepScreenOn"
     private static let acknowledgedUpdateResultKey = "updates.acknowledgedResult"
     private static let dismissedUpdateFailureKey = "updates.dismissedFailure"
@@ -38,14 +37,8 @@ final class AppSettings {
         didSet { defaults.set(recognitionSetupPutOff, forKey: Self.recognitionSetupPutOffKey) }
     }
 
-    /// Now Playing opens as a full-screen display that mirrors the board's
-    /// panel (`NowPlayingDisplayView`), for a phone left in the room as its
-    /// screen, instead of the sheet.
-    var nowPlayingDisplay: Bool {
-        didSet { defaults.set(nowPlayingDisplay, forKey: Self.nowPlayingDisplayKey) }
-    }
-
-    /// The phone does not sleep while that display is open.
+    /// The phone does not sleep while Now Playing is in focus
+    /// (`NowPlayingDisplayView`), for a phone left in the room as the board's screen.
     var nowPlayingKeepScreenOn: Bool {
         didSet { defaults.set(nowPlayingKeepScreenOn, forKey: Self.nowPlayingKeepScreenOnKey) }
     }
@@ -92,7 +85,6 @@ final class AppSettings {
         scheme = defaults.string(forKey: Self.schemeKey) ?? "http"
         deviceName = defaults.string(forKey: Self.deviceNameKey) ?? ""
         recognitionSetupPutOff = defaults.bool(forKey: Self.recognitionSetupPutOffKey)
-        nowPlayingDisplay = defaults.bool(forKey: Self.nowPlayingDisplayKey)
         // On until turned off: a display that sleeps after a minute is no display.
         nowPlayingKeepScreenOn = defaults.object(forKey: Self.nowPlayingKeepScreenOnKey) as? Bool ?? true
         acknowledgedUpdateResult = defaults.dictionary(forKey: Self.acknowledgedUpdateResultKey) as? [String: String] ?? [:]

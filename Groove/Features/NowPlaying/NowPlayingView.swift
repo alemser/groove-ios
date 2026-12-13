@@ -8,6 +8,7 @@ struct NowPlayingView: View {
     @Environment(NowPlayingModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var showInfo = false
+    @State private var isFocused = false
 
     var body: some View {
         NavigationStack {
@@ -38,6 +39,15 @@ struct NowPlayingView: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
+                            isFocused = true
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .foregroundStyle(Brand.muted)
+                        }
+                        .accessibilityLabel("Focus")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
                             dismiss()
                         } label: {
                             Image(systemName: "xmark.circle.fill")
@@ -50,6 +60,11 @@ struct NowPlayingView: View {
                     if let pb = model.status?.playback {
                         RecognitionInfoSheet(playback: pb)
                     }
+                }
+                // Focus: this screen as Oceano's display, for a phone left in
+                // the room. Closing it comes back here.
+                .fullScreenCover(isPresented: $isFocused) {
+                    NowPlayingDisplayView()
                 }
         }
         .presentationDragIndicator(.visible)
