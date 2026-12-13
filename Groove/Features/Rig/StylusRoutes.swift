@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The sheets the stylus screens open: the Change stylus sheet, the stylus
 /// form, and a confirmation. One at a time; a sheet that leads to another
-/// swaps itself for it.
+/// swaps itself for it, except the form, which keeps its put-on
+/// confirmation over itself (`StylusFormSheet`).
 enum StylusRoute: Identifiable {
     case change
     case form(StylusFormSheet.Target)
@@ -39,20 +40,21 @@ private struct StylusRouteSheet: View {
             StylusFormSheet(
                 target: target,
                 catalog: model.catalog,
+                catalogFailed: model.catalogFailed,
                 offersMount: model.inventory != nil,
-                hasMounted: model.mounted != nil
-            ) { req, mount in
-                switch target {
-                case .add:
-                    guard let change = model.putOnConfirmation(req, mount: mount) else {
-                        return await model.add(model.newStylus(req))
+                save: { req, mount in
+                    let written: Bool
+                    switch target {
+                    case .add:
+                        if let change = model.putOnConfirmation(req, mount: mount) { return .confirm(change) }
+                        written = await model.add(model.newStylus(req))
+                    case .edit(let p): written = await model.update(id: p.id, req)
+                    case .replace: written = await model.replace(req)
                     }
-                    go(.confirm(change))
-                    return false
-                case .edit(let p): return await model.update(id: p.id, req)
-                case .replace: return await model.replace(req)
-                }
-            }
+                    return written ? .saved : .failed
+                },
+                perform: { change, at in await model.perform(change, at: at) }
+            )
         case .confirm(let change):
             StylusConfirmSheet(change: change) { at in await model.perform(change, at: at) }
         }

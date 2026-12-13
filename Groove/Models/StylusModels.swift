@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Stylus (wire models for /catalog/stylus* and /catalog/styli*)
 
-/// How a cartridge is named everywhere: "Ortofon 2M Blue".
+/// How a stylus is named everywhere: "Ortofon 2M Blue".
 private func stylusName(brand: String, model: String) -> String { "\(brand) \(model)" }
 
 struct StylusCatalogItem: Decodable, Identifiable, Hashable {
@@ -15,8 +15,24 @@ struct StylusCatalogItem: Decodable, Identifiable, Hashable {
     var recommendedHours: Int
     var confidence: String
 
-    var displayLabel: String { stylusName(brand: brand, model: model) }
-    var hoursLabel: String { "\(stylusProfile) · ~\(recommendedHours)h" }
+    /// A row of the model picker, under its brand: "2M Blue (Nude Elliptical · 1000h)".
+    /// Same in groove-android.
+    var pickerLabel: String { "\(model) (\(stylusProfile) · \(recommendedHours)h)" }
+}
+
+extension Array where Element == StylusCatalogItem {
+    /// The model picker's groups: one per brand, in the order the catalog sends them.
+    var byBrand: [(brand: String, items: [StylusCatalogItem])] {
+        var groups: [(brand: String, items: [StylusCatalogItem])] = []
+        for item in self {
+            if let at = groups.firstIndex(where: { $0.brand == item.brand }) {
+                groups[at].items.append(item)
+            } else {
+                groups.append((item.brand, [item]))
+            }
+        }
+        return groups
+    }
 }
 
 struct StylusCatalogResponse: Decodable {
@@ -69,6 +85,22 @@ struct StylusMetrics: Decodable {
     var remainingHours: Double
     var wearPercent: Double
     var state: StylusCondition
+
+    /// How the owner reads wear everywhere: the whole percent of its rated
+    /// life left, never below 0 (an overdue stylus is past 100 % worn). The
+    /// one place it is worked out; groove-android and the Studio do the same.
+    var lifeLeftPercent: Int { max(0, Int((100 - wearPercent).rounded())) }
+
+    /// "82% life left": the Home and Hi-Fi summaries.
+    var lifeLeftLabel: String { "\(lifeLeftPercent)% life left" }
+
+    /// Whether the replacement reminder is due at `thresholdLeftPercent`.
+    func reminderDue(atLeftPercent thresholdLeftPercent: Int) -> Bool {
+        lifeLeftPercent <= thresholdLeftPercent
+    }
+
+    /// The replacement reminder, in the turntable card and the notification.
+    var reminderText: String { "\(lifeLeftPercent)% life left: time to get a new stylus." }
 }
 
 /// How worn the stylus is, as groove-catalog judges it from its rated
@@ -78,13 +110,37 @@ enum StylusCondition: String, UnknownTolerantDecodable {
 
     static var unknown: Self { .healthy }
 
+    /// Same words in groove-android and the Studio.
     var title: String {
         switch self {
         case .overdue: "Overdue"
-        case .soon: "Replace Soon"
-        case .plan: "Plan Replacement"
+        case .soon: "Replace soon"
+        case .plan: "Plan a replacement"
         case .healthy: "Healthy"
         }
+    }
+}
+
+/// The replacement reminder's settings, kept on the phone: the keys and
+/// defaults the Stylus screen and the Hi-Fi badge both read.
+enum StylusReminderSettings {
+    static let enabledKey = "stylusAlertEnabled"
+    static let enabledDefault = true
+    static let thresholdKey = "stylusAlertThresholdLeftPercent"
+    /// Chosen: 15 % of rated life left is a few weeks of listening on most
+    /// styli, time to order one. Same in groove-android.
+    static let thresholdDefault = 15
+    /// Chosen bounds of the setting's stepper.
+    static let thresholdRange = 5...50
+    /// The stylus the reminder was last posted for: one notification per
+    /// stylus each time it crosses the threshold.
+    static let lastProfileKey = "stylusAlertLastProfileID"
+
+    /// Whether the reminder is due for `metrics`, as the settings in `defaults` stand.
+    static func isDue(_ metrics: StylusMetrics, defaults: UserDefaults = .standard) -> Bool {
+        let enabled = (defaults.object(forKey: enabledKey) as? Bool) ?? enabledDefault
+        let threshold = (defaults.object(forKey: thresholdKey) as? Int) ?? thresholdDefault
+        return enabled && metrics.reminderDue(atLeftPercent: threshold)
     }
 }
 
@@ -102,6 +158,16 @@ struct StylusState: Decodable {
     }
 }
 
+/// What Home and Hi-Fi show of the stylus (`CatalogService.stylusSummary`).
+struct StylusSummary {
+    var state: StylusState
+    /// From the inventory; nil on a board without one, or when it didn't answer.
+    var styliRegistered: Bool?
+
+    /// Styli are registered but none is on the turntable.
+    var noneOn: Bool { state.profile == nil && styliRegistered == true }
+}
+
 /// `GET /catalog/styli`, and the answer of every inventory write: every
 /// stylus (mounted first, then stored, then retired) and the vinyl heard while
 /// none was mounted.
@@ -113,7 +179,22 @@ struct StylusInventory: Decodable {
     var others: [StylusEntry] { styli.filter { $0.profile.lifecycle != .mounted } }
 
     func entry(_ id: Int64) -> StylusEntry? { styli.first { $0.id == id } }
+
+    /// Where a new past period starts in its sheet: the `stylusEarlierDefault`
+    /// before the earliest period of any stylus, which overlaps none (the
+    /// catalog refuses two styli on the turntable at once, `stylus.Check`
+    /// there); with no period yet, the one before `now`.
+    func pastPeriodDefault(now: Date) -> (from: Date, to: Date) {
+        let starts = styli.flatMap(\.mounts).compactMap { Format.date($0.mountedAt) }
+        let to = starts.min().map { Swift.min($0, now) } ?? now
+        return (to.addingTimeInterval(-stylusEarlierDefault), to)
+    }
 }
+
+/// Chosen: how far back an "earlier" moment starts, in a confirmation and for
+/// a new past period: an hour, already in the past and a few turns of the
+/// picker from most corrections the same day. Same value in groove-android.
+let stylusEarlierDefault: TimeInterval = 60 * 60
 
 struct StylusEntry: Decodable, Identifiable {
     var profile: StylusProfile

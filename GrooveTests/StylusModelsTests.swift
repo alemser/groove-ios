@@ -37,6 +37,19 @@ final class StylusModelsTests: XCTestCase {
     }
     """
 
+    /// `GET /catalog/stylus` from a board a release behind the inventory (no
+    /// `state`): an 800 h 2M Blue on the turntable, `wear` percent worn.
+    private func mountedStateJSON(wear: Double) -> String {
+        let played = 800 * wear / 100
+        return """
+        {"active": true,
+         "profile": {"id": 1, "catalog_id": 9, "brand": "Ortofon", "model": "2M Blue", "stylus_profile": "Nude Elliptical",
+                     "lifetime_hours": 800, "initial_used_hours": 0, "installed_at": "2026-05-01T10:00:00Z", "is_custom": false},
+         "metrics": {"vinyl_hours_since_install": \(played), "stylus_hours_total": \(played), "remaining_hours": \(800 - played),
+                     "wear_percent": \(wear), "state": "healthy"}}
+        """
+    }
+
     private func decode<T: Decodable>(_ json: String, as type: T.Type = StylusInventory.self) throws -> T {
         try APIClient.decoder.decode(T.self, from: Data(json.utf8))
     }
@@ -134,14 +147,14 @@ final class StylusModelsTests: XCTestCase {
                 "Records you play from then on count for the DL-103 (now 0 h).",
             ],
             whenQuestion: "When did you swap them?",
-            confirm: "Swap Stylus"
+            confirm: "Swap stylus"
         ))
         let putOn = StylusChange.putOn(.existing(b), replacing: nil)
         XCTAssertEqual(putOn.confirmation, StylusConfirmation(
             title: "Put the DL-103 on the turntable?",
             bullets: ["Records you play from then on count for the DL-103 (now 0 h)."],
             whenQuestion: "When did you put it on?",
-            confirm: "Put It on the Turntable"
+            confirm: "Put it on the turntable"
         ))
         XCTAssertEqual(swap.doneMessage(after: inv), "The DL-103 is on. The 2M Blue was put away with its 120.4 h.")
         XCTAssertEqual(putOn.doneMessage(after: inv), "The DL-103 is on the turntable.")
@@ -155,7 +168,7 @@ final class StylusModelsTests: XCTestCase {
         ])
         let wearOut = StylusChange.wearOut(a).confirmation
         XCTAssertEqual(wearOut.title, "Mark the 2M Blue as worn out?")
-        XCTAssertEqual(wearOut.confirm, "Mark as Worn Out")
+        XCTAssertEqual(wearOut.confirm, "Mark as worn out")
         XCTAssertEqual(wearOut.whenQuestion, "When did it wear out?")
         XCTAssertTrue(wearOut.destructive)
         let inv = try decode(inventoryJSON)
@@ -215,7 +228,7 @@ final class StylusModelsTests: XCTestCase {
             "The DL-103 goes on the turntable from \(Format.absolute(open.from)): the 1 h played since count for it (now 0 h).",
             "Records you play from now on count for it too.",
         ])
-        XCTAssertEqual(StylusChange.record(closed, to: stored).confirmation.confirm, "Record It")
+        XCTAssertEqual(StylusChange.record(closed, to: stored).confirmation.confirm, "Record it")
         XCTAssertEqual(StylusChange.record(closed, to: stored).doneMessage(after: inv), "2.5 h now count for the DL-103.")
 
         let period = try XCTUnwrap(mounted.mounts.first)
@@ -259,13 +272,7 @@ final class StylusModelsTests: XCTestCase {
     /// A board a release behind the inventory sends no `state`: its one
     /// stylus is the mounted one.
     func testStylusStateFromAnOlderBoardIsMounted() throws {
-        let state = try decode("""
-        {"active": true,
-         "profile": {"id": 1, "catalog_id": 9, "brand": "Ortofon", "model": "2M Blue", "stylus_profile": "Nude Elliptical",
-                     "lifetime_hours": 800, "initial_used_hours": 0, "installed_at": "2026-05-01T10:00:00Z", "is_custom": false},
-         "metrics": {"vinyl_hours_since_install": 312.4, "stylus_hours_total": 312.4, "remaining_hours": 487.6,
-                     "wear_percent": 39.05, "state": "healthy"}}
-        """, as: StylusState.self)
+        let state = try decode(mountedStateJSON(wear: 39.05), as: StylusState.self)
         XCTAssertEqual(state.mountedEntry?.profile.lifecycle, .mounted)
         XCTAssertNil(state.mountedEntry?.profile.retiredAt)
         XCTAssertEqual(state.mountedEntry?.mountedSince, "2026-05-01T10:00:00Z", "on since it was installed")
@@ -273,10 +280,7 @@ final class StylusModelsTests: XCTestCase {
 
     /// `active` false with no profile: none on the turntable, nothing to show as mounted.
     func testInactiveStylusStateHasNoMountedEntry() throws {
-        let state = try decode("""
-        {"active": false, "metrics": {"vinyl_hours_since_install": 0, "stylus_hours_total": 0, "remaining_hours": 0,
-                                      "wear_percent": 0, "state": "healthy"}}
-        """, as: StylusState.self)
+        let state = try decode(noStylusOn, as: StylusState.self)
         XCTAssertNil(state.mountedEntry)
     }
 
@@ -427,6 +431,176 @@ final class StylusModelsTests: XCTestCase {
         XCTAssertEqual(model.phase, .loaded)
         XCTAssertNil(model.inventory)
         XCTAssertFalse(model.hasAnyStylus)
+    }
+
+    // MARK: The form
+
+    /// A form with a model picked, a used stylus, and `hours` typed in.
+    private func usedDraft(hours: String) -> StylusDraft {
+        var draft = StylusDraft()
+        draft.selectedCatalogID = 9
+        draft.isNew = false
+        draft.initialHoursText = hours
+        return draft
+    }
+
+    private let brazil = Locale(identifier: "pt_BR")
+
+    /// Hours typed with the decimal comma of a pt-BR phone are read, not
+    /// dropped; a point is read too.
+    func testHoursAlreadyPlayedReadWithADecimalComma() {
+        for text in ["12,5", "12.5"] {
+            var draft = usedDraft(hours: text)
+            draft.locale = brazil
+            XCTAssertTrue(draft.canSave, text)
+            XCTAssertEqual(draft.request.initialUsedHours, 12.5, text)
+        }
+    }
+
+    /// A used stylus edited on a pt-BR phone shows its hours with a comma,
+    /// and they read back as they were.
+    func testHoursEditedOnAPtBRPhoneReadBack() throws {
+        let profile = try XCTUnwrap(decode(inventoryJSON).mounted?.profile)
+        var used = profile
+        used.initialUsedHours = 12.5
+        let draft = StylusDraft(profile: used, locale: brazil)
+        XCTAssertEqual(draft.initialHoursText, "12,5")
+        XCTAssertEqual(draft.request.initialUsedHours, 12.5)
+    }
+
+    /// Hours that can't be read, or none at all on a used stylus, block Save
+    /// with a line under the field; they were sent as nothing before.
+    func testUnreadableOrMissingHoursCannotBeSaved() {
+        XCTAssertFalse(usedDraft(hours: "abc").canSave)
+        XCTAssertEqual(usedDraft(hours: "abc").hoursProblem, "Type the hours as a number, e.g. 12.5")
+        XCTAssertFalse(usedDraft(hours: "").canSave)
+        XCTAssertFalse(usedDraft(hours: "  ").canSave)
+        XCTAssertEqual(usedDraft(hours: "").hoursProblem, "Type the hours it has already played")
+        var brandNew = usedDraft(hours: "abc")
+        brandNew.isNew = true
+        XCTAssertTrue(brandNew.canSave, "a brand-new stylus ignores the hours field")
+        XCTAssertNil(brandNew.request.initialUsedHours)
+    }
+
+    /// A custom stylus rated 0 hours would read as worn out the moment it goes on.
+    func testLifetimeHoursMustBeMoreThanZero() {
+        var draft = StylusDraft()
+        draft.sourceMode = .custom
+        draft.customBrand = "Ortofon"
+        draft.customModel = "2M Blue"
+        draft.customProfile = "Nude Elliptical"
+        draft.customLifetimeText = "0"
+        XCTAssertFalse(draft.canSave)
+        XCTAssertEqual(draft.lifetimeProblem, "Lifetime hours must be more than 0")
+        draft.customLifetimeText = "800"
+        XCTAssertTrue(draft.canSave)
+        XCTAssertNil(draft.lifetimeProblem)
+        XCTAssertEqual(draft.request.lifetimeHours, 800)
+    }
+
+    /// The model picker: rows under their brand, named by model, profile and rated hours.
+    func testModelPickerGroupsByBrand() {
+        let item = { (id: Int64, brand: String, model: String) in
+            StylusCatalogItem(id: id, brand: brand, model: model, stylusProfile: "Elliptical",
+                              recommendedHours: 1000, confidence: "high")
+        }
+        let catalog = [item(1, "Ortofon", "2M Red"), item(2, "Denon", "DL-103"), item(3, "Ortofon", "2M Blue")]
+        XCTAssertEqual(catalog.byBrand.map(\.brand), ["Ortofon", "Denon"])
+        XCTAssertEqual(catalog.byBrand[0].items.map(\.id), [1, 3])
+        XCTAssertEqual(catalog[0].pickerLabel, "2M Red (Elliptical · 1000h)")
+    }
+
+    /// A write that failed may have happened (a timeout after the board
+    /// wrote it): Retry would register the stylus twice, so none is offered.
+    @MainActor
+    func testFailedStylusWriteOffersNoRetry() async throws {
+        let messages = MessageCenter()
+        try await loadedModel(inventory: (200, inventoryJSON), messages: messages) { model in
+            StubProtocol.answers["/catalog/styli"] = (500, [:], Data(#"{"error": "database is locked"}"#.utf8))
+            let added = await model.add(model.newStylus(StylusSaveRequest(brand: "Denon", model: "DL-103", lifetimeHours: 500)))
+            XCTAssertFalse(added)
+            XCTAssertEqual(messages.current?.isError, true)
+            XCTAssertNil(messages.current?.action, "offered \(messages.current?.action?.title ?? "")")
+        }
+    }
+
+    // MARK: Life left
+
+    /// The Hi-Fi tab's badge and the Stylus screen's reminder read the same
+    /// whole percent: 84.6 % worn is 15 % life left, at a 15 % reminder.
+    @MainActor
+    func testRigBadgeUsesTheLifeLeftTheScreenShows() async throws {
+        let defaults = UserDefaults.standard
+        let keys = [StylusReminderSettings.enabledKey, StylusReminderSettings.thresholdKey]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) } }
+        defaults.set(true, forKey: keys[0])
+        defaults.set(15, forKey: keys[1])
+
+        StubProtocol.reset()
+        StubProtocol.answer = (404, [:], Data())
+        StubProtocol.answers["/catalog/stylus"] = (200, [:], Data(mountedStateJSON(wear: 84.6).utf8))
+        try await StubProtocol.withSettings { settings in
+            let attention = AttentionCenter()
+            attention.start(settings)
+            attention.stop()
+            await attention.refresh()
+            XCTAssertEqual(attention.rigAttentionCount, 1)
+        }
+    }
+
+    private func metrics(wear: Double) -> StylusMetrics {
+        StylusMetrics(vinylHoursSinceInstall: 0, stylusHoursTotal: 0, remainingHours: 0, wearPercent: wear, state: .healthy)
+    }
+
+    /// Life left is a whole percent, rounded, and never below 0.
+    func testLifeLeftIsAWholePercentNeverBelowZero() {
+        XCTAssertEqual(metrics(wear: 0).lifeLeftPercent, 100)
+        XCTAssertEqual(metrics(wear: 15.05).lifeLeftPercent, 85)
+        XCTAssertEqual(metrics(wear: 84.6).lifeLeftPercent, 15)
+        XCTAssertEqual(metrics(wear: 84.4).lifeLeftPercent, 16)
+        XCTAssertEqual(metrics(wear: 100).lifeLeftPercent, 0)
+        XCTAssertEqual(metrics(wear: 131.2).lifeLeftPercent, 0, "an overdue stylus")
+        XCTAssertEqual(metrics(wear: 18).lifeLeftLabel, "82% life left")
+    }
+
+    /// The reminder is due at or below the threshold, and says so in the card.
+    func testReminderDueAtOrBelowTheThreshold() {
+        XCTAssertTrue(metrics(wear: 85).reminderDue(atLeftPercent: 15))
+        XCTAssertFalse(metrics(wear: 84).reminderDue(atLeftPercent: 15))
+        XCTAssertEqual(metrics(wear: 88).reminderText, "12% life left: time to get a new stylus.")
+    }
+
+    /// The status words the three clients share.
+    func testStatusWords() {
+        XCTAssertEqual([StylusCondition.healthy, .plan, .soon, .overdue].map(\.title),
+                       ["Healthy", "Plan a replacement", "Replace soon", "Overdue"])
+    }
+
+    /// A new past period starts before every period of every stylus, so the
+    /// catalog doesn't refuse it as two styli on at once.
+    func testPastPeriodStartsBeforeEveryPeriod() throws {
+        let inv = try decode(inventoryJSON)
+        let now = try XCTUnwrap(Format.date("2026-12-13T12:00:00Z"))
+        let range = inv.pastPeriodDefault(now: now)
+        XCTAssertEqual(range.to, Format.date("2025-01-01T10:00:00Z"), "the earliest period's start")
+        XCTAssertEqual(range.from, Format.date("2025-01-01T09:00:00Z"))
+
+        let empty = try decode(#"{"styli": [], "unattributed": {"vinyl_hours": 0, "gaps": []}}"#)
+        XCTAssertEqual(empty.pastPeriodDefault(now: now).to, now)
+        XCTAssertEqual(empty.pastPeriodDefault(now: now).from, now.addingTimeInterval(-stylusEarlierDefault))
+    }
+
+    // MARK: Message banner
+
+    /// A message with Undo or Retry stays while VoiceOver runs; otherwise each times out.
+    func testActionMessageStaysWhileVoiceOverRuns() {
+        let undo = Message(text: "Done.", isError: false, action: MessageAction(title: "Undo") {})
+        let info = Message(text: "Saved.", isError: false)
+        XCTAssertNil(undo.displayDuration(voiceOverRunning: true))
+        XCTAssertEqual(undo.displayDuration(voiceOverRunning: false), .seconds(6))
+        XCTAssertEqual(info.displayDuration(voiceOverRunning: true), .seconds(4))
+        XCTAssertEqual(Message(text: "Failed.", isError: true).displayDuration(voiceOverRunning: false), .seconds(8))
     }
 
     // MARK: Encoding

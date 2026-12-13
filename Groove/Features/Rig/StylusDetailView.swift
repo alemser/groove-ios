@@ -45,10 +45,10 @@ struct StylusDetailView: View {
                         .font(.subheadline)
                         .foregroundStyle(Brand.muted)
                     VStack(spacing: 12) {
-                        StylusStatRow(label: "PLAYED", value: Format.hours(m.stylusHoursTotal, fractionDigits: 0))
-                        StylusStatRow(label: "REMAINING", value: Format.hours(m.remainingHours, fractionDigits: 0))
+                        StylusStatRow.hours("Played", m.stylusHoursTotal)
+                        StylusStatRow.hours("Life left", m.remainingHours)
                         StylusStatRow(
-                            label: "LAST ON THE TURNTABLE",
+                            label: "Last on the turntable",
                             value: entry.lastOffAt.map { "until \(Format.day($0))" } ?? "Never"
                         )
                     }
@@ -64,7 +64,7 @@ struct StylusDetailView: View {
             }
 
             Section {
-                StylusPrimaryButton(title: p.lifecycle == .retired ? "Bring It Back" : "Put on the Turntable…") {
+                StylusPrimaryButton(title: p.lifecycle == .retired ? "Bring it back…" : "Put it on the turntable…") {
                     route = .confirm(p.lifecycle == .retired
                         ? .bringBack(entry)
                         : .putOn(.existing(entry), replacing: model.mounted))

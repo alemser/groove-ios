@@ -14,7 +14,7 @@ struct HomeView: View {
     @State private var ampModel = AmplifierModel()
     @State private var equipmentModel = EquipmentRemoteModel()
     @State private var showRemoteSheet = false
-    @State private var stylusState: StylusState?
+    @State private var stylus: StylusSummary?
     @State private var togglingRecognition = false
     @State private var identifyTarget: IdentifyTarget?
 
@@ -40,7 +40,8 @@ struct HomeView: View {
                 if remoteAvailable {
                     remoteSection
                 }
-                if stylusState?.profile != nil {
+                // The stylus on, or that none is while styli are registered.
+                if stylus?.state.profile != nil || stylus?.noneOn == true {
                     stylusSection
                 }
                 if attention.count > 0 {
@@ -103,7 +104,9 @@ struct HomeView: View {
 
     private func loadStylusState() async {
         guard settings.isConfigured else { return }
-        stylusState = try? await CatalogService(settings: settings).stylusState()
+        if let summary = try? await CatalogService(settings: settings).stylusSummary(keeping: stylus) {
+            stylus = summary
+        }
     }
 
     // MARK: - Connection
@@ -345,14 +348,16 @@ struct HomeView: View {
             NavigationLink {
                 StylusView()
             } label: {
-                if let profile = stylusState?.profile {
+                if let state = stylus?.state, let profile = state.profile {
                     IconRow(
                         title: profile.displayName,
-                        subtitle: "\(Int((stylusState?.metrics.wearPercent ?? 0).rounded()))% worn",
+                        subtitle: state.metrics.lifeLeftLabel,
                         icon: "gauge.with.dots.needle.33percent",
                         tint: Brand.gold,
                         subtitleColor: attention.rigAttentionCount > 0 ? Brand.warn : Brand.muted
                     )
+                } else {
+                    StylusNoneOnRow()
                 }
             }
             .accessibilityHint("Opens stylus tracking")

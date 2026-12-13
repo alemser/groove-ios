@@ -26,19 +26,19 @@ struct StylusMoreMenu: View {
                     }
                 }
                 Button { route = .form(.edit(entry.profile)) } label: {
-                    Label("Edit Model and Hours", systemImage: "chevron.right")
+                    Label("Edit model and hours", systemImage: "chevron.right")
                 }
             }
             if !olderBoard {
                 Section {
                     if entry.profile.lifecycle == .retired {
                         Button { route = .confirm(.bringBack(entry)) } label: {
-                            Text("Bring It Back…")
+                            Text("Bring it back…")
                             Text("It is put away again, ready to put on.")
                         }
                     } else {
                         Button(role: .destructive) { route = .confirm(.wearOut(entry)) } label: {
-                            Text("Mark as Worn Out…")
+                            Text("Mark as worn out…")
                             Text(entry.profile.lifecycle == .mounted
                                  ? "It leaves the turntable and stops counting. You can bring it back later."
                                  : "It leaves the styli you can put on. You can bring it back later.")

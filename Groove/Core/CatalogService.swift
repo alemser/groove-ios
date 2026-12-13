@@ -545,6 +545,15 @@ struct CatalogService {
         try await api.get("/catalog/stylus")
     }
 
+    /// The Home and Hi-Fi summaries: the stylus on the turntable, and whether
+    /// any stylus is registered. An inventory that gives no answer keeps what
+    /// `previous` knew (nil: unknown, or a board without the inventory).
+    func stylusSummary(keeping previous: StylusSummary?) async throws -> StylusSummary {
+        let state = try await stylusState()
+        let registered = (try? await stylusInventory()).map { !$0.styli.isEmpty } ?? previous?.styliRegistered
+        return StylusSummary(state: state, styliRegistered: registered)
+    }
+
     func stylusCatalog() async throws -> [StylusCatalogItem] {
         try await api.get("/catalog/stylus/catalog", as: StylusCatalogResponse.self).items
     }

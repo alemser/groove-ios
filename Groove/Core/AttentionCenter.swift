@@ -123,11 +123,6 @@ final class AttentionCenter {
             rigAttentionCount = 0
             return
         }
-        let defaults = UserDefaults.standard
-        let alertsEnabled = (defaults.object(forKey: "stylusAlertEnabled") as? Bool) ?? true
-        guard alertsEnabled else { rigAttentionCount = 0; return }
-        let threshold = (defaults.object(forKey: "stylusAlertThresholdLeftPercent") as? Int) ?? 15
-        let leftPercent = max(0, 100 - stylus.metrics.wearPercent)
-        rigAttentionCount = leftPercent <= Double(threshold) ? 1 : 0
+        rigAttentionCount = StylusReminderSettings.isDue(stylus.metrics) ? 1 : 0
     }
 }

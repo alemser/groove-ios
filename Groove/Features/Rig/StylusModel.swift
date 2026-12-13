@@ -13,6 +13,8 @@ final class StylusModel {
     /// Nil on a board without the inventory (it answers 404), and before the first load.
     var inventory: StylusInventory?
     var catalog: [StylusCatalogItem] = []
+    /// The model list didn't load, and none was loaded before.
+    var catalogFailed = false
     var phase: Phase = .loading
 
     enum Phase: Equatable { case loading, loaded, error(String) }
@@ -70,8 +72,14 @@ final class StylusModel {
                 return
             }
         }
-        // The reference catalog only feeds the model picker.
-        catalog = (try? await catalogTask) ?? catalog
+        // The reference catalog only feeds the model picker; without it, a
+        // stylus is typed in. A reload keeps the list it already had.
+        if let loaded = try? await catalogTask {
+            catalog = loaded
+            catalogFailed = false
+        } else {
+            catalogFailed = catalog.isEmpty
+        }
         phase = .loaded
     }
 
@@ -167,7 +175,7 @@ final class StylusModel {
     /// changed since, and the same undo would be refused again.
     func undo(_ undo: StylusUndo) async {
         dropUndo()
-        _ = await attempt(retry: false) { service in
+        _ = await attempt { service in
             self.inventory = try await service.undoStylus(undo)
             self.messages?.info(StylusChange.undone)
         }
@@ -205,12 +213,13 @@ final class StylusModel {
         }
     }
 
-    private func attempt(
-        retry: Bool = true,
-        _ body: @escaping @MainActor (CatalogService) async throws -> Void
-    ) async -> Bool {
+    /// Every stylus write, told by `MessageCenter` when it fails, with no
+    /// Retry: a write that timed out may have happened, and sending it again
+    /// would register a stylus twice; a refused one would be refused again.
+    /// The sheet stays as it was, for the owner to look and save again.
+    private func attempt(_ body: @escaping @MainActor (CatalogService) async throws -> Void) async -> Bool {
         guard let settings, let messages else { return false }
-        return await messages.attempt(retry: retry) {
+        return await messages.attempt(retry: false) {
             try await body(CatalogService(settings: settings))
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } != nil

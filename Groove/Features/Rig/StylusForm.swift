@@ -4,8 +4,8 @@ import SwiftUI
 /// a custom one, and the hours it had already played.
 struct StylusDraft {
     enum SourceMode: String, CaseIterable, Identifiable {
-        case catalog = "Catalog"
-        case custom = "Custom"
+        case catalog = "Pick the model"
+        case custom = "Type it in"
         var id: String { rawValue }
     }
 
@@ -17,12 +17,15 @@ struct StylusDraft {
     var customLifetimeText = ""
     var isNew = true
     var initialHoursText = ""
+    /// The phone's: hours are typed, shown and read back with its decimal mark.
+    var locale = Locale.autoupdatingCurrent
 
     init() {}
 
     /// The form filled in with a stylus's model and its use as registered;
     /// `asNew`: the same model, brand new (a replacement).
-    init(profile p: StylusProfile, asNew: Bool = false) {
+    init(profile p: StylusProfile, asNew: Bool = false, locale: Locale = .autoupdatingCurrent) {
+        self.locale = locale
         if !p.isCustom, let cid = p.catalogId {
             sourceMode = .catalog
             selectedCatalogID = cid
@@ -34,16 +37,49 @@ struct StylusDraft {
             customLifetimeText = String(p.lifetimeHours)
         }
         isNew = asNew || p.initialUsedHours <= 0
-        initialHoursText = !asNew && p.initialUsedHours > 0 ? String(format: "%.1f", p.initialUsedHours) : ""
+        initialHoursText = !asNew && p.initialUsedHours > 0
+            ? p.initialUsedHours.formatted(.number.precision(.fractionLength(0...1)).grouping(.never).locale(locale))
+            : ""
+    }
+
+    /// The hours already played as typed: with the phone's decimal mark or a
+    /// point ("12,5" and "12.5" on a pt-BR phone). Nil when it can't be read.
+    var initialHours: Double? {
+        let text = initialHoursText.trimmed
+        if let value = Double(text) { return value }
+        let formatter = NumberFormatter()
+        formatter.locale = locale
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        return formatter.number(from: text)?.doubleValue
+    }
+
+    /// What is wrong with the hours already played, said under the field;
+    /// nil when they can be saved (or the stylus is brand new).
+    var hoursProblem: String? {
+        guard !isNew else { return nil }
+        if initialHoursText.trimmed.isEmpty { return "Type the hours it has already played" }
+        guard let hours = initialHours, hours >= 0 else { return "Type the hours as a number, e.g. 12.5" }
+        return nil
+    }
+
+    private var lifetimeHours: Int? { Int(customLifetimeText.trimmed) }
+
+    /// A typed-in rated lifetime that can't be saved, said under the field.
+    var lifetimeProblem: String? {
+        guard sourceMode == .custom, !customLifetimeText.trimmed.isEmpty else { return nil }
+        guard let hours = lifetimeHours, hours > 0 else { return "Lifetime hours must be more than 0" }
+        return nil
     }
 
     var canSave: Bool {
+        guard hoursProblem == nil else { return false }
         switch sourceMode {
         case .catalog:
             return selectedCatalogID != nil
         case .custom:
             return !customBrand.trimmed.isEmpty && !customModel.trimmed.isEmpty
-                && !customProfile.trimmed.isEmpty && Int(customLifetimeText.trimmed) != nil
+                && !customProfile.trimmed.isEmpty && lifetimeHours.map { $0 > 0 } == true
         }
     }
 
@@ -53,18 +89,20 @@ struct StylusDraft {
             brand: sourceMode == .custom ? customBrand.trimmed : nil,
             model: sourceMode == .custom ? customModel.trimmed : nil,
             stylusProfile: sourceMode == .custom ? customProfile.trimmed : nil,
-            lifetimeHours: sourceMode == .custom ? Int(customLifetimeText.trimmed) : nil,
-            initialUsedHours: (!isNew && !initialHoursText.trimmed.isEmpty) ? Double(initialHoursText.trimmed) : nil,
+            lifetimeHours: sourceMode == .custom ? lifetimeHours : nil,
+            initialUsedHours: isNew ? nil : initialHours,
             isNew: isNew
         )
     }
 }
 
-/// The stylus model form: which cartridge, and its use before it was
+/// The stylus model form: which stylus, and its use before it was
 /// registered. One form for the first stylus, adding another and editing one.
 struct StylusFormSections: View {
     @Binding var draft: StylusDraft
     let catalog: [StylusCatalogItem]
+    /// The model list didn't load: the form starts on "Type it in".
+    let catalogFailed: Bool
 
     var body: some View {
         Section("Stylus") {
@@ -74,45 +112,78 @@ struct StylusFormSections: View {
             .pickerStyle(.segmented)
 
             if draft.sourceMode == .catalog {
+                if catalogFailed {
+                    Text("Couldn't load the model list")
+                        .font(.subheadline)
+                        .foregroundStyle(Brand.warn)
+                }
                 Picker("Model", selection: $draft.selectedCatalogID) {
                     Text("Select…").tag(Int64?.none)
-                    ForEach(catalog) { item in
-                        Text(item.displayLabel).tag(Optional(item.id))
+                    ForEach(catalog.byBrand, id: \.brand) { group in
+                        Section(group.brand) {
+                            ForEach(group.items) { item in
+                                Text(item.pickerLabel).tag(Optional(item.id))
+                            }
+                        }
                     }
                 }
                 .pickerStyle(.navigationLink)
             } else {
-                TextField("Brand", text: $draft.customBrand).autocorrectionDisabled()
-                TextField("Model", text: $draft.customModel).autocorrectionDisabled()
-                TextField("Profile (e.g. Elliptical)", text: $draft.customProfile).autocorrectionDisabled()
-                HStack {
-                    Text("Lifetime hours")
-                    Spacer()
-                    TextField("800", text: $draft.customLifetimeText)
-                        .keyboardType(.numberPad)
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 80)
-                }
+                StylusTextField(label: "Brand", example: "e.g. Ortofon", text: $draft.customBrand)
+                StylusTextField(label: "Model", example: "e.g. 2M Blue", text: $draft.customModel)
+                StylusTextField(label: "Stylus profile", example: "e.g. Nude Elliptical", text: $draft.customProfile)
+                StylusTextField(label: "Lifetime hours", example: "e.g. 800", text: $draft.customLifetimeText,
+                                keyboard: .numberPad, problem: draft.lifetimeProblem)
             }
         }
+        .onAppear(perform: startOnTypeItIn)
+        .onChange(of: catalogFailed) { _, _ in startOnTypeItIn() }
 
         Section {
-            Toggle("Brand new stylus", isOn: $draft.isNew)
+            Toggle("Brand new stylus (zero used hours)", isOn: $draft.isNew)
             if !draft.isNew {
-                HStack {
-                    Text("Hours already used")
-                    Spacer()
-                    TextField("0", text: $draft.initialHoursText)
-                        .keyboardType(.decimalPad)
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 80)
-                }
+                StylusTextField(label: "Hours it has already played", example: "e.g. 50", text: $draft.initialHoursText,
+                                keyboard: .decimalPad, problem: draft.hoursProblem)
             }
         } header: {
-            Text("Usage at Install")
+            Text("Hours at install")
         } footer: {
             Text("If the stylus was previously used, enter the hours already logged before installing it.")
                 .foregroundStyle(Brand.muted)
+        }
+    }
+
+    /// With no model list, a new stylus can only be typed in. A stylus being
+    /// edited keeps the model it was picked from.
+    private func startOnTypeItIn() {
+        if catalogFailed, draft.sourceMode == .catalog, draft.selectedCatalogID == nil {
+            draft.sourceMode = .custom
+        }
+    }
+}
+
+/// A form field with its label shown beside it (not a placeholder only), an
+/// example in the field, and what is wrong with the value under it.
+private struct StylusTextField: View {
+    let label: String
+    let example: String
+    @Binding var text: String
+    var keyboard: UIKeyboardType = .default
+    var problem: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent(label) {
+                TextField(label, text: $text, prompt: Text(example))
+                    .keyboardType(keyboard)
+                    .autocorrectionDisabled()
+                    .multilineTextAlignment(.trailing)
+            }
+            if let problem {
+                Text(problem)
+                    .font(.footnote)
+                    .foregroundStyle(Brand.warn)
+            }
         }
     }
 }
@@ -122,22 +193,24 @@ struct StylusFormSections: View {
 /// is mounted (the caller's initial value).
 struct StylusMountToggleSection: View {
     @Binding var mount: Bool
-    let hasMounted: Bool
 
     var body: some View {
         Section {
-            Toggle("Put it on the turntable now", isOn: $mount)
-        } footer: {
-            if hasMounted {
-                Text("The stylus on the turntable now is taken off and stored.")
-                    .foregroundStyle(Brand.muted)
-            }
+            Toggle("Put it on the turntable now (the stylus there now is stored)", isOn: $mount)
         }
     }
 }
 
+/// What the form's save did: written, failed (told by `MessageCenter`, the
+/// sheet stays), or the stylus goes on the turntable once this is confirmed.
+enum StylusFormOutcome {
+    case saved, failed
+    case confirm(StylusChange)
+}
+
 /// Adding a stylus, editing one, or replacing the mounted one, in a sheet
-/// over the stylus screen.
+/// over the stylus screen. A stylus put on is confirmed in a sheet over the
+/// form: cancelling it comes back to the form as it was filled in.
 struct StylusFormSheet: View {
     enum Target: Identifiable {
         /// `putOn`: the "Put it on the turntable now" toggle starts on.
@@ -159,17 +232,21 @@ struct StylusFormSheet: View {
 
     let target: Target
     let catalog: [StylusCatalogItem]
+    let catalogFailed: Bool
     /// Whether a new stylus goes on the turntable is asked only when the board
     /// has an inventory to store it in.
     let offersMount: Bool
-    /// Whether a stylus is on the turntable now, which a new one put on replaces.
-    let hasMounted: Bool
-    let save: (StylusSaveRequest, _ mount: Bool) async -> Bool
+    let save: (StylusSaveRequest, _ mount: Bool) async -> StylusFormOutcome
+    /// Runs a confirmed change; true when it was written.
+    let perform: (StylusChange, _ at: Date?) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft = StylusDraft()
     @State private var mount = true
     @State private var confirmingReplace = false
+    @State private var isReplacing = false
+    @State private var confirming: StylusChange?
+    @State private var confirmed = false
 
     var body: some View {
         StylusSheet(title: title, saveTitle: saveTitle, canSave: draft.canSave, save: {
@@ -178,20 +255,40 @@ struct StylusFormSheet: View {
                 confirmingReplace = true
                 return false
             }
-            return await save(draft.request, mount)
+            switch await save(draft.request, mount) {
+            case .saved: return true
+            case .failed: return false
+            case .confirm(let change):
+                confirming = change
+                return false
+            }
         }) {
-            StylusFormSections(draft: $draft, catalog: catalog)
+            StylusFormSections(draft: $draft, catalog: catalog, catalogFailed: catalogFailed)
             if case .add = target, offersMount {
-                StylusMountToggleSection(mount: $mount, hasMounted: hasMounted)
+                StylusMountToggleSection(mount: $mount)
             }
         }
-        .confirmationDialog("Replace Stylus", isPresented: $confirmingReplace, titleVisibility: .visible) {
-            Button("Replace Stylus Now", role: .destructive) {
-                Task { if await save(draft.request, mount) { dismiss() } }
+        .confirmationDialog("Replace stylus", isPresented: $confirmingReplace, titleVisibility: .visible) {
+            Button("Replace stylus now", role: .destructive) {
+                guard !isReplacing else { return }
+                isReplacing = true
+                Task {
+                    defer { isReplacing = false }
+                    if case .saved = await save(draft.request, mount) { dismiss() }
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The current stylus will be archived and the usage counter reset to zero.")
+        }
+        .sheet(isPresented: $confirming.isPresent(), onDismiss: { if confirmed { dismiss() } }) {
+            if let change = confirming {
+                StylusConfirmSheet(change: change) { at in
+                    let done = await perform(change, at)
+                    confirmed = done
+                    return done
+                }
+            }
         }
         .onAppear {
             switch target {
@@ -206,7 +303,7 @@ struct StylusFormSheet: View {
         switch target {
         case .add: "Add a stylus"
         case .edit(let p): "Edit \(p.displayName)"
-        case .replace: "Replace Stylus"
+        case .replace: "Replace stylus"
         }
     }
 
@@ -218,7 +315,7 @@ struct StylusFormSheet: View {
 
     /// The add button of a board with the inventory: opens the put-on
     /// confirmation, or adds the stylus kept off.
-    static func addTitle(putOn: Bool) -> String { putOn ? "Put It on the Turntable…" : "Add Stylus" }
+    static func addTitle(putOn: Bool) -> String { putOn ? "Put it on the turntable…" : "Add stylus" }
 }
 
 private extension String {

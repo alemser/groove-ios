@@ -51,7 +51,7 @@ struct StylusHistoryView: View {
                 }
 
                 Section {
-                    Button("Add a Past Period", systemImage: "plus") { editing = .add }
+                    Button("Add a past period", systemImage: "plus") { editing = .add }
                 }
             }
         }
@@ -62,17 +62,20 @@ struct StylusHistoryView: View {
         .sheet(item: $editing) { edit in
             switch edit {
             case .add:
-                StylusPeriodSheet(
-                    title: "Add a Past Period",
-                    from: Date().addingTimeInterval(-stylusEarlierDefault),
-                    to: Date()
-                ) { from, to in
-                    guard let entry = model.inventory?.entry(stylusID) else { return false }
-                    return await model.addPeriod(to: entry, from: from, to: to ?? Date())
+                // Only offered with the inventory on screen.
+                if let start = model.inventory?.pastPeriodDefault(now: Date()) {
+                    StylusPeriodSheet(
+                        title: "Add a past period",
+                        from: start.from,
+                        to: start.to
+                    ) { from, to in
+                        guard let entry = model.inventory?.entry(stylusID) else { return false }
+                        return await model.addPeriod(to: entry, from: from, to: to ?? Date())
+                    }
                 }
             case .edit(let period):
                 StylusPeriodSheet(
-                    title: "Edit Period",
+                    title: "Edit period",
                     from: Format.date(period.mountedAt) ?? Date(),
                     to: period.unmountedAt == nil ? nil : (Format.date(period.unmountedAt) ?? Date()),
                     requiresChange: true
@@ -105,6 +108,7 @@ struct StylusHistoryView: View {
                 Text(period.unmountedAt == nil ? "still on" : "→ \(Format.absolute(period.unmountedAt))")
                     .font(.caption)
                     .foregroundStyle(period.unmountedAt == nil ? Brand.ok : Brand.muted)
+                    .accessibilityLabel(period.unmountedAt == nil ? "still on" : "until \(Format.absolute(period.unmountedAt))")
             }
             Spacer()
             Text(Format.hours(period.vinylHours))
