@@ -65,10 +65,12 @@ struct MainTabView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: nowPlaying.status?.playback.active)
-        .sheet(isPresented: $navigation.isNowPlayingSheetPresented) {
+        .sheet(isPresented: nowPlayingPresented(asDisplay: false)) {
             NowPlayingView()
         }
-        // The first-use update question, or a notice about an update, when the app reaches a board.
+        .fullScreenCover(isPresented: nowPlayingPresented(asDisplay: true)) {
+            NowPlayingDisplayView()
+        }        // The first-use update question, or a notice about an update, when the app reaches a board.
         .sheet(item: Binding(
             get: { navigation.isNowPlayingSheetPresented ? nil : updates.notice },
             set: { if $0 == nil, let shown = updates.notice { updates.dismiss(shown) } }
@@ -95,4 +97,12 @@ struct MainTabView: View {
             }
         }
     }
-}
+
+    /// Now Playing opens as the sheet, or as the full-screen display when the
+    /// owner chose it in Settings → Now Playing.
+    private func nowPlayingPresented(asDisplay: Bool) -> Binding<Bool> {
+        Binding(
+            get: { navigation.isNowPlayingSheetPresented && settings.nowPlayingDisplay == asDisplay },
+            set: { navigation.isNowPlayingSheetPresented = $0 }
+        )
+    }}

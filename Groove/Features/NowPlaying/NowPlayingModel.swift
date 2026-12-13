@@ -10,6 +10,63 @@ struct NowPlayingSummary {
     var isRecognizing: Bool
 }
 
+/// The full Now Playing of what plays: the sheet and the full-screen display
+/// both draw it. A stream shows as it comes, a record with its recognition
+/// state and the wording for a track not named yet.
+struct NowPlayingTrack {
+    enum Kind {
+        /// A record: its media format and side/track position.
+        case record(mediaFormat: String?, trackPosition: String?)
+        /// AirPlay or Bluetooth, by name.
+        case stream(label: String)
+    }
+
+    var artworkUrl: String?
+    var title: String
+    var artist: String?
+    var album: String?
+    var isRecognizing: Bool
+    var durationMs: Int64?
+    var kind: Kind
+    /// The catalog track to open, for a record the library holds.
+    var trackId: Int64?
+    /// "Title by Artist" for the cover's accessibility label, from what is
+    /// known: empty while nothing is named.
+    var artworkLabel: String
+
+    init(_ s: StreamingPlayback) {
+        artworkLabel = Self.label(s.title, s.artist)
+        artworkUrl = s.artworkUrl
+        title = s.title?.nonEmpty ?? s.sourceLabel
+        artist = s.artist?.nonEmpty
+        album = s.album?.nonEmpty
+        isRecognizing = false
+        durationMs = s.durationMs
+        kind = .stream(label: s.sourceLabel)
+        trackId = nil
+    }
+
+    init(_ pb: Playback) {
+        artworkLabel = Self.label(pb.title, pb.artist)
+        artworkUrl = pb.artworkUrl
+        title = pb.title?.nonEmpty ?? (pb.isRecognizing ? Self.recognizingTitle : "Unknown title")
+        artist = pb.artist?.nonEmpty ?? (pb.isRecognizing ? Self.recognizingDetail : "Unknown artist")
+        album = pb.album?.nonEmpty
+        isRecognizing = pb.isRecognizing
+        durationMs = pb.durationMs
+        kind = .record(mediaFormat: pb.mediaFormat, trackPosition: pb.trackPosition)
+        trackId = pb.trackId.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// What every Now Playing says while a record plays that nothing named yet.
+    static let recognizingTitle = "Recognizing…"
+    static let recognizingDetail = "Matching the record — a few seconds"
+
+    private static func label(_ title: String?, _ artist: String?) -> String {
+        [title?.nonEmpty, artist?.nonEmpty].compactMap { $0 }.joined(separator: " by ")
+    }
+}
+
 @MainActor
 @Observable
 final class NowPlayingModel {
@@ -65,10 +122,18 @@ final class NowPlayingModel {
         let recognizing = pb.isRecognizing || isLikelyTransitioning()
         return NowPlayingSummary(
             artworkUrl: pb.artworkUrl,
-            title: pb.title?.nonEmpty ?? (recognizing ? "Recognizing…" : "Now Playing"),
+            title: pb.title?.nonEmpty ?? (recognizing ? NowPlayingTrack.recognizingTitle : "Now Playing"),
             subtitle: pb.artist?.nonEmpty ?? (recognizing ? "Listening…" : "Unknown artist"),
             isRecognizing: recognizing
         )
+    }
+
+    /// What the full Now Playing shows: the stream, else the record while it
+    /// plays, else nil (between tracks, or nothing playing).
+    var track: NowPlayingTrack? {
+        if let s = streaming { return NowPlayingTrack(s) }
+        guard let pb = status?.playback, pb.active else { return nil }
+        return NowPlayingTrack(pb)
     }
 
     /// The capture to identify by hand when the record playing is one nothing

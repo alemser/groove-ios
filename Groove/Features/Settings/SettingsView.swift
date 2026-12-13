@@ -14,7 +14,7 @@ struct ScreenEntry {
 
 /// App-level settings, laid out like iOS Settings: the connected Oceano at
 /// the top (its own screen holds its audio input, network and power), its
-/// software update, then recognition, streaming and support. The hi-fi
+/// software update, then recognition, streaming, Now Playing and support. The hi-fi
 /// around it (stylus, remote control) is in the Hi-Fi tab.
 struct SettingsView: View {
     @Environment(AppSettings.self) private var settings
@@ -98,6 +98,8 @@ struct SettingsView: View {
                         .foregroundStyle(Brand.muted)
                 }
 
+                nowPlayingSection
+
                 Section {
                     NavigationLink {
                         HealthView()
@@ -128,6 +130,29 @@ struct SettingsView: View {
         }
         .task { await loadStreamingStatus() }
         .onAppear { Task { await updates.refresh() } }
+    }
+
+    /// Now Playing as a display, for a phone left in the room as the board's screen.
+    private var nowPlayingSection: some View {
+        @Bindable var settings = settings
+        return Section {
+            Toggle(isOn: $settings.nowPlayingDisplay) {
+                Label("Full-Screen Display", systemImage: "rectangle.inset.filled")
+            }
+            if settings.nowPlayingDisplay {
+                Toggle(isOn: $settings.nowPlayingKeepScreenOn) {
+                    Label("Keep Screen On", systemImage: "sun.max")
+                }
+            }
+        } header: {
+            Text("Now Playing")
+        } footer: {
+            Text(settings.nowPlayingDisplay
+                 ? "Now Playing fills the screen like Oceano's display, upright or sideways, and shows the clock when nothing plays. Tap it to close."
+                 : "Use this phone as Oceano's display: Now Playing fills the screen, with nothing else on it.")
+                .foregroundStyle(Brand.muted)
+        }
+        .tint(Brand.accent)
     }
 
     private func loadStreamingStatus() async {
