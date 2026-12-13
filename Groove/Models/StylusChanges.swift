@@ -56,7 +56,7 @@ enum StylusCandidate {
 
 /// A change to the styli the owner confirms first: one builder for every
 /// confirmation and for the result told after it (`doneMessage`).
-enum StylusChange {
+enum StylusChange: Identifiable {
     /// `replacing`: the stylus on the turntable now, which comes off.
     case putOn(StylusCandidate, replacing: StylusEntry?)
     case takeOff(StylusEntry)
@@ -70,6 +70,9 @@ enum StylusChange {
     static let undone = "Undone."
     static let noStylusFromNow = "Records you play from then on count for no stylus until you put one on."
     static let stopsCounting = "It stops counting and leaves the list of styli you can put on. You can bring it back later."
+
+    /// A sheet's identity: one change of each wording is on screen at a time.
+    var id: String { confirmation.title }
 
     var confirmation: StylusConfirmation {
         switch self {

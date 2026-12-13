@@ -13,7 +13,7 @@ enum StylusRoute: Identifiable {
         switch self {
         case .change: "change"
         case .form(let target): "form-\(target.id)"
-        case .confirm(let change): "confirm-\(change.confirmation.title)"
+        case .confirm(let change): "confirm-\(change.id)"
         }
     }
 }

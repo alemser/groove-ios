@@ -437,7 +437,7 @@ final class StylusModelsTests: XCTestCase {
 
     /// A form with a model picked, a used stylus, and `hours` typed in.
     private func usedDraft(hours: String) -> StylusDraft {
-        var draft = StylusDraft()
+        var draft = StylusDraft(locale: english)
         draft.selectedCatalogID = 9
         draft.isNew = false
         draft.initialHoursText = hours
@@ -445,6 +445,7 @@ final class StylusModelsTests: XCTestCase {
     }
 
     private let brazil = Locale(identifier: "pt_BR")
+    private let english = Locale(identifier: "en_US")
 
     /// Hours typed with the decimal comma of a pt-BR phone are read, not
     /// dropped; a point is read too.
@@ -457,19 +458,32 @@ final class StylusModelsTests: XCTestCase {
         }
     }
 
-    /// A used stylus edited on a pt-BR phone shows its hours with a comma,
-    /// and they read back as they were.
+    /// A used stylus edited on a pt-BR phone shows its hours with a comma, to
+    /// two decimals as groove-android does, and they read back as they were:
+    /// editing only the model doesn't change them.
     func testHoursEditedOnAPtBRPhoneReadBack() throws {
-        let profile = try XCTUnwrap(decode(inventoryJSON).mounted?.profile)
-        var used = profile
-        used.initialUsedHours = 12.5
-        let draft = StylusDraft(profile: used, locale: brazil)
-        XCTAssertEqual(draft.initialHoursText, "12,5")
-        XCTAssertEqual(draft.request.initialUsedHours, 12.5)
+        var used = try XCTUnwrap(decode(inventoryJSON).mounted?.profile)
+        for (hours, shown) in [(12.5, "12,5"), (12.55, "12,55"), (0.05, "0,05")] {
+            used.initialUsedHours = hours
+            let draft = StylusDraft(profile: used, locale: brazil)
+            XCTAssertEqual(draft.initialHoursText, shown)
+            XCTAssertEqual(draft.request.initialUsedHours, hours)
+        }
     }
 
     /// Hours that can't be read, or none at all on a used stylus, block Save
     /// with a line under the field; they were sent as nothing before.
+    func testOnlyPlainNumbersAreHours() {
+        for text in ["inf", "nan", "0x10", "1e3", "+5"] {
+            XCTAssertEqual(usedDraft(hours: text).hoursProblem, "Type the hours as a number, e.g. 12.5", text)
+            XCTAssertFalse(usedDraft(hours: text).canSave, text)
+            var custom = StylusDraft(locale: english)
+            custom.sourceMode = .custom
+            custom.customLifetimeText = text
+            XCTAssertEqual(custom.lifetimeProblem, "Lifetime hours must be more than 0", text)
+        }
+    }
+
     func testUnreadableOrMissingHoursCannotBeSaved() {
         XCTAssertFalse(usedDraft(hours: "abc").canSave)
         XCTAssertEqual(usedDraft(hours: "abc").hoursProblem, "Type the hours as a number, e.g. 12.5")
@@ -484,7 +498,7 @@ final class StylusModelsTests: XCTestCase {
 
     /// A custom stylus rated 0 hours would read as worn out the moment it goes on.
     func testLifetimeHoursMustBeMoreThanZero() {
-        var draft = StylusDraft()
+        var draft = StylusDraft(locale: english)
         draft.sourceMode = .custom
         draft.customBrand = "Ortofon"
         draft.customModel = "2M Blue"
@@ -566,8 +580,9 @@ final class StylusModelsTests: XCTestCase {
 
     /// The reminder is due at or below the threshold, and says so in the card.
     func testReminderDueAtOrBelowTheThreshold() {
-        XCTAssertTrue(metrics(wear: 85).reminderDue(atLeftPercent: 15))
-        XCTAssertFalse(metrics(wear: 84).reminderDue(atLeftPercent: 15))
+        XCTAssertTrue(StylusReminderSettings.isDue(metrics(wear: 85), enabled: true, thresholdLeftPercent: 15))
+        XCTAssertFalse(StylusReminderSettings.isDue(metrics(wear: 84), enabled: true, thresholdLeftPercent: 15))
+        XCTAssertFalse(StylusReminderSettings.isDue(metrics(wear: 99), enabled: false, thresholdLeftPercent: 15), "the reminder is off")
         XCTAssertEqual(metrics(wear: 88).reminderText, "12% life left: time to get a new stylus.")
     }
 
@@ -589,6 +604,28 @@ final class StylusModelsTests: XCTestCase {
         let empty = try decode(#"{"styli": [], "unattributed": {"vinyl_hours": 0, "gaps": []}}"#)
         XCTAssertEqual(empty.pastPeriodDefault(now: now).to, now)
         XCTAssertEqual(empty.pastPeriodDefault(now: now).from, now.addingTimeInterval(-stylusEarlierDefault))
+    }
+
+    /// The new past period passes groove-catalog's overlap rule (`stylus.Check`:
+    /// sorted by start, a period is refused when it starts before the one
+    /// before it ends, or that one is still open), against every stylus's
+    /// periods, the open one included. The rule is the catalog's, in Go; it is
+    /// written here because the app has no copy of it to call.
+    func testPastPeriodOverlapsNoPeriod() throws {
+        let inv = try decode(inventoryJSON)
+        let now = try XCTUnwrap(Format.date("2026-12-13T12:00:00Z"))
+        let new = inv.pastPeriodDefault(now: now)
+        var periods: [(from: Date, to: Date?)] = try inv.styli.flatMap(\.mounts).map {
+            (try XCTUnwrap(Format.date($0.mountedAt)), Format.date($0.unmountedAt))
+        }
+        periods.append((new.from, new.to))
+        periods.sort { $0.from < $1.from }
+        XCTAssertLessThan(new.from, new.to)
+        XCTAssertLessThanOrEqual(new.to, now, "not in the future")
+        for (prev, next) in zip(periods, periods.dropFirst()) {
+            let prevEnd = try XCTUnwrap(prev.to, "an open period before another")
+            XCTAssertFalse(next.from < prevEnd, "two styli on at \(next.from)")
+        }
     }
 
     // MARK: Message banner

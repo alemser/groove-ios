@@ -14,9 +14,11 @@ import SwiftUI
 struct StylusView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(MessageCenter.self) private var messages
+    @Environment(\.locale) private var locale
     @State private var model = StylusModel()
 
-    @State private var firstDraft = StylusDraft()
+    /// Takes the screen's locale when the screen appears.
+    @State private var firstDraft = StylusDraft(locale: .autoupdatingCurrent)
     /// Nothing is registered yet, so nothing is mounted: the first stylus goes on by default.
     @State private var firstMount = true
     @State private var isSaving = false
@@ -41,7 +43,10 @@ struct StylusView: View {
         .grooveScreenBackground()
         .navigationTitle("Stylus")
         .navigationBarTitleDisplayMode(.inline)
-        .task { model.configure(settings, messages: messages) }
+        .task {
+            firstDraft.locale = locale
+            model.configure(settings, messages: messages)
+        }
         .onChange(of: model.phase) { _, phase in
             if phase == .loaded { evaluateReminder() }
         }
@@ -194,7 +199,7 @@ struct StylusView: View {
             StylusStatRow(label: "Status", value: m.state.title, valueColor: m.state.color)
         }
 
-        if reminderEnabled, m.reminderDue(atLeftPercent: reminderThreshold) {
+        if StylusReminderSettings.isDue(m, enabled: reminderEnabled, thresholdLeftPercent: reminderThreshold) {
             Label(m.reminderText, systemImage: "exclamationmark.triangle.fill")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Brand.warn)
@@ -207,7 +212,7 @@ struct StylusView: View {
             if model.inventory != nil {
                 StylusPrimaryButton(title: "Change stylus") { route = .change }
             } else {
-                StylusPrimaryButton(title: "Replace stylus now") { route = .form(.replace(p)) }
+                StylusPrimaryButton(title: StylusFormSheet.replaceNow) { route = .form(.replace(p)) }
             }
         }
         .padding(.top, 20)
@@ -254,7 +259,7 @@ struct StylusView: View {
                 Task {
                     defer { isSaving = false }
                     if await model.add(model.newStylus(firstDraft.request)) {
-                        firstDraft = StylusDraft()
+                        firstDraft = StylusDraft(locale: locale)
                     }
                 }
             } label: {
@@ -285,8 +290,6 @@ struct StylusView: View {
                     Text("Remind me at \(reminderThreshold)% life left")
                 }
             }
-        } header: {
-            Text("Notification")
         } footer: {
             Text(
                 reminderEnabled
@@ -305,7 +308,7 @@ struct StylusView: View {
         Task { await Notifier.requestPermissionIfNeeded() }
 
         let profileID = Int(mounted.profile.id)
-        if mounted.metrics.reminderDue(atLeftPercent: reminderThreshold) {
+        if StylusReminderSettings.isDue(mounted.metrics, enabled: reminderEnabled, thresholdLeftPercent: reminderThreshold) {
             guard reminderLastProfileID != profileID else { return }
             reminderLastProfileID = profileID
             Task {

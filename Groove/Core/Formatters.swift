@@ -57,14 +57,14 @@ enum Format {
     }
 
     /// Stylus hours: to a tenth, "312.4 h", in the usage lines, history and
-    /// gaps, as the Studio shows them; whole, "312 h", in the big stats
-    /// (`fractionDigits: 0`).
+    /// gaps, as the Studio shows them; whole, "312 h", in the big stats and
+    /// the Hi-Fi card (`fractionDigits: 0`).
     static func hours(_ value: Double, fractionDigits: Int = 1) -> String {
         "\(hoursNumber(value, fractionDigits)) h"
     }
 
     /// The same hours as VoiceOver says them: "312 hours".
-    static func hoursSpoken(_ value: Double, fractionDigits: Int = 1) -> String {
+    static func hoursSpoken(_ value: Double, fractionDigits: Int) -> String {
         "\(hoursNumber(value, fractionDigits)) hours"
     }
 

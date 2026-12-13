@@ -94,11 +94,6 @@ struct StylusMetrics: Decodable {
     /// "82% life left": the Home summary (Hi-Fi shows it in its ring).
     var lifeLeftLabel: String { "\(lifeLeftPercent)% life left" }
 
-    /// Whether the replacement reminder is due at `thresholdLeftPercent`.
-    func reminderDue(atLeftPercent thresholdLeftPercent: Int) -> Bool {
-        lifeLeftPercent <= thresholdLeftPercent
-    }
-
     /// The replacement reminder, in the turntable card and the notification.
     var reminderText: String { "\(lifeLeftPercent)% life left: time to get a new stylus." }
 }
@@ -136,11 +131,17 @@ enum StylusReminderSettings {
     /// stylus each time it crosses the threshold.
     static let lastProfileKey = "stylusAlertLastProfileID"
 
-    /// Whether the reminder is due for `metrics`, as the settings in `defaults` stand.
-    static func isDue(_ metrics: StylusMetrics, defaults: UserDefaults = .standard) -> Bool {
+    /// The one decision: the reminder is on and life left is at or below its threshold.
+    static func isDue(_ metrics: StylusMetrics, enabled: Bool, thresholdLeftPercent: Int) -> Bool {
+        enabled && metrics.lifeLeftPercent <= thresholdLeftPercent
+    }
+
+    /// Whether the reminder is due for `metrics`, as the settings saved on the phone stand.
+    static func isDue(_ metrics: StylusMetrics) -> Bool {
+        let defaults = UserDefaults.standard
         let enabled = (defaults.object(forKey: enabledKey) as? Bool) ?? enabledDefault
         let threshold = (defaults.object(forKey: thresholdKey) as? Int) ?? thresholdDefault
-        return enabled && metrics.reminderDue(atLeftPercent: threshold)
+        return isDue(metrics, enabled: enabled, thresholdLeftPercent: threshold)
     }
 }
 

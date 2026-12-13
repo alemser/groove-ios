@@ -17,14 +17,16 @@ struct StylusDraft {
     var customLifetimeText = ""
     var isNew = true
     var initialHoursText = ""
-    /// The phone's: hours are typed, shown and read back with its decimal mark.
-    var locale = Locale.autoupdatingCurrent
+    /// The screen's (`\.locale`): hours are typed, shown and read back with its decimal mark.
+    var locale: Locale
 
-    init() {}
+    init(locale: Locale) {
+        self.locale = locale
+    }
 
     /// The form filled in with a stylus's model and its use as registered;
     /// `asNew`: the same model, brand new (a replacement).
-    init(profile p: StylusProfile, asNew: Bool = false, locale: Locale = .autoupdatingCurrent) {
+    init(profile p: StylusProfile, asNew: Bool = false, locale: Locale) {
         self.locale = locale
         if !p.isCustom, let cid = p.catalogId {
             sourceMode = .catalog
@@ -37,39 +39,56 @@ struct StylusDraft {
             customLifetimeText = String(p.lifetimeHours)
         }
         isNew = asNew || p.initialUsedHours <= 0
+        // Two decimals at most, as groove-android ("0.##"): a stylus saved
+        // elsewhere with 12.55 h goes back unchanged when only its model is edited.
         initialHoursText = !asNew && p.initialUsedHours > 0
-            ? p.initialUsedHours.formatted(.number.precision(.fractionLength(0...1)).grouping(.never).locale(locale))
+            ? p.initialUsedHours.formatted(.number.precision(.fractionLength(0...2)).grouping(.never).locale(locale))
             : ""
     }
 
-    /// The hours already played as typed: with the phone's decimal mark or a
-    /// point ("12,5" and "12.5" on a pt-BR phone). Nil when it can't be read.
-    var initialHours: Double? {
-        let text = initialHoursText.trimmed
-        if let value = Double(text) { return value }
-        let formatter = NumberFormatter()
-        formatter.locale = locale
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        return formatter.number(from: text)?.doubleValue
+    /// A number as a person types it: digits (in any script) and at most one
+    /// decimal mark, the locale's or a point. No sign, exponent, hex, "inf"
+    /// or "nan", which a parser would take and the board can't. Nil otherwise.
+    private func plainNumber(_ raw: String) -> Double? {
+        let marks: Set<Character> = Set(["."] + Array(locale.decimalSeparator ?? "."))
+        var ascii = ""
+        for c in raw.trimmed {
+            if let digit = c.wholeNumberValue, c.isNumber, c.unicodeScalars.count == 1 {
+                ascii += String(digit)
+            } else if marks.contains(c), !ascii.contains(".") {
+                ascii += "."
+            } else {
+                return nil
+            }
+        }
+        return Double(ascii)
     }
+
+    /// The hours already played as typed ("12,5" and "12.5" on a pt-BR
+    /// phone). Nil when it can't be read.
+    var initialHours: Double? { plainNumber(initialHoursText) }
 
     /// What is wrong with the hours already played, said under the field;
     /// nil when they can be saved (or the stylus is brand new).
     var hoursProblem: String? {
         guard !isNew else { return nil }
         if initialHoursText.trimmed.isEmpty { return "Type the hours it has already played" }
-        guard let hours = initialHours, hours >= 0 else { return "Type the hours as a number, e.g. 12.5" }
+        guard initialHours != nil else { return "Type the hours as a number, e.g. 12.5" }
         return nil
     }
 
-    private var lifetimeHours: Int? { Int(customLifetimeText.trimmed) }
+    /// The typed-in rated lifetime, when it is a whole number above 0.
+    private var lifetimeHours: Int? {
+        // Chosen bound: a billion hours is past any stylus, and keeps Int() from trapping.
+        guard let hours = plainNumber(customLifetimeText), hours > 0, hours == hours.rounded(), hours < 1e9
+        else { return nil }
+        return Int(hours)
+    }
 
     /// A typed-in rated lifetime that can't be saved, said under the field.
     var lifetimeProblem: String? {
-        guard sourceMode == .custom, !customLifetimeText.trimmed.isEmpty else { return nil }
-        guard let hours = lifetimeHours, hours > 0 else { return "Lifetime hours must be more than 0" }
-        return nil
+        guard sourceMode == .custom, !customLifetimeText.trimmed.isEmpty, lifetimeHours == nil else { return nil }
+        return "Lifetime hours must be more than 0"
     }
 
     var canSave: Bool {
@@ -79,7 +98,7 @@ struct StylusDraft {
             return selectedCatalogID != nil
         case .custom:
             return !customBrand.trimmed.isEmpty && !customModel.trimmed.isEmpty
-                && !customProfile.trimmed.isEmpty && lifetimeHours.map { $0 > 0 } == true
+                && !customProfile.trimmed.isEmpty && lifetimeHours != nil
         }
     }
 
@@ -246,7 +265,9 @@ struct StylusFormSheet: View {
     let perform: (StylusChange, _ at: Date?) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
-    @State private var draft = StylusDraft()
+    @Environment(\.locale) private var locale
+    /// Filled in from `target`, with the screen's locale, when the sheet appears.
+    @State private var draft = StylusDraft(locale: .autoupdatingCurrent)
     @State private var mount = true
     @State private var confirmingReplace = false
     @State private var isReplacing = false
@@ -274,7 +295,7 @@ struct StylusFormSheet: View {
             }
         }
         .confirmationDialog("Replace stylus", isPresented: $confirmingReplace, titleVisibility: .visible) {
-            Button("Replace stylus now", role: .destructive) {
+            Button(Self.replaceNow, role: .destructive) {
                 guard !isReplacing else { return }
                 isReplacing = true
                 Task {
@@ -284,22 +305,22 @@ struct StylusFormSheet: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The current stylus will be archived and the usage counter reset to zero.")
+            Text("The current stylus will be retired and the new one put on the turntable, its usage counted from zero.")
         }
-        .sheet(isPresented: $confirming.isPresent(), onDismiss: { if confirmed { dismiss() } }) {
-            if let change = confirming {
-                StylusConfirmSheet(change: change) { at in
-                    let done = await perform(change, at)
-                    confirmed = done
-                    return done
-                }
+        .sheet(item: $confirming, onDismiss: { if confirmed { dismiss() } }) { change in
+            StylusConfirmSheet(change: change) { at in
+                let done = await perform(change, at)
+                confirmed = done
+                return done
             }
         }
         .onAppear {
             switch target {
-            case .add(let putOn): mount = putOn
-            case .edit(let p): draft = StylusDraft(profile: p)
-            case .replace(let p): draft = StylusDraft(profile: p, asNew: true)
+            case .add(let putOn):
+                mount = putOn
+                draft = StylusDraft(locale: locale)
+            case .edit(let p): draft = StylusDraft(profile: p, locale: locale)
+            case .replace(let p): draft = StylusDraft(profile: p, asNew: true, locale: locale)
             }
         }
     }
@@ -312,11 +333,18 @@ struct StylusFormSheet: View {
         }
     }
 
-    /// A new stylus says what Save does: open the put-on confirmation, or add it.
+    /// Save says what it does: open the put-on confirmation, add the stylus,
+    /// or open the replacement's confirmation.
     private var saveTitle: String {
-        if case .add = target, offersMount { return Self.addTitle(putOn: mount) }
-        return "Save"
+        switch target {
+        case .add where offersMount: return Self.addTitle(putOn: mount)
+        case .replace: return "\(Self.replaceNow)…"
+        default: return "Save"
+        }
     }
+
+    /// The button that retires the mounted stylus, and its confirmation's. Same in groove-android.
+    static let replaceNow = "Replace stylus now"
 
     /// The add button of a board with the inventory: opens the put-on
     /// confirmation, or adds the stylus kept off.
