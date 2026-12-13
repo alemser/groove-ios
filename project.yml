@@ -42,6 +42,10 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
+        # groove-display's faces (Debian fonts-dejavu-core), for Now Playing in focus.
+        UIAppFonts:
+          - DejaVuSans.ttf
+          - DejaVuSans-Bold.ttf
         NSLocalNetworkUsageDescription: Oceano connects to your device on the local network to manage your library.
         NSCameraUsageDescription: Oceano uses the camera to scan a disc's barcode when adding a release.
         NSBonjourServices:

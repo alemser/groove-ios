@@ -9,59 +9,45 @@ struct PlaybackProgress: View {
         case standard
         /// A row inside a busier screen (the catalog session).
         case compact
-        /// The full-screen display: groove-display's bar and colours.
-        case display
     }
 
     let durationMs: Int64?
     var style: Style = .standard
     let position: (Date) -> Int64?
 
-    /// Chosen: smooth enough for a seconds readout without redrawing every frame.
-    private static let tick: TimeInterval = 0.5
-
     var body: some View {
-        TimelineView(.periodic(from: .now, by: Self.tick)) { context in
-            let pos = position(context.date)
-            let dur = durationMs ?? 0
+        PlaybackTimeline(durationMs: durationMs, position: position) { pos, dur, fraction in
             VStack(spacing: style == .compact ? 4 : 6) {
-                bar(Self.fraction(pos: pos, dur: dur))
+                ProgressView(value: fraction).tint(Brand.teal)
                 HStack {
                     Text(Format.duration(pos))
                     Spacer()
                     Text(dur > 0 ? Format.duration(dur) : "—")
                 }
-                .font(timeFont)
-                .foregroundStyle(style == .display ? DisplayPalette.time : Brand.muted)
+                .font(style == .compact ? .caption2.monospacedDigit() : .caption.monospacedDigit())
+                .foregroundStyle(Brand.muted)
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func bar(_ fraction: Double) -> some View {
-        if style == .display {
-            // groove-display's bar: a pill track with a blue gradient fill.
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(DisplayPalette.track)
-                        .overlay(Capsule().strokeBorder(DisplayPalette.trackEdge, lineWidth: 1))
-                    Capsule()
-                        .fill(LinearGradient(colors: [DisplayPalette.fillA, DisplayPalette.fillB],
-                                             startPoint: .leading, endPoint: .trailing))
-                        .frame(width: geo.size.width * fraction)
-                }
-            }
-            .frame(height: 8)
-        } else {
-            ProgressView(value: fraction).tint(Brand.teal)
-        }
-    }
+/// What every progress bar draws from, redrawn as playback advances: the
+/// position at each tick, the track length (0 when unknown) and how far
+/// through it the position is, 0…1. `PlaybackProgress` draws the app's bar
+/// with it, Now Playing in focus groove-display's.
+struct PlaybackTimeline<Content: View>: View {
+    let durationMs: Int64?
+    let position: (Date) -> Int64?
+    @ViewBuilder let content: (_ pos: Int64?, _ dur: Int64, _ fraction: Double) -> Content
 
-    private var timeFont: Font {
-        switch style {
-        case .standard: .caption.monospacedDigit()
-        case .compact: .caption2.monospacedDigit()
-        case .display: .callout.monospacedDigit()
+    /// Chosen: smooth enough for a seconds readout without redrawing every frame.
+    private static var tick: TimeInterval { 0.5 }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: Self.tick)) { context in
+            let pos = position(context.date)
+            let dur = durationMs ?? 0
+            content(pos, dur, Self.fraction(pos: pos, dur: dur))
         }
     }
 

@@ -224,7 +224,7 @@ struct NowPlayingView: View {
 }
 
 /// What plays, as pills: a record's format and side/track, or the stream's
-/// name. The sheet and the full-screen display both show them.
+/// name, under the sheet's title.
 struct NowPlayingBadges: View {
     let kind: NowPlayingTrack.Kind
 
@@ -237,8 +237,8 @@ struct NowPlayingBadges: View {
                     Badge(text: position, color: Brand.muted)
                 }
             }
-        case let .stream(label):
-            Badge(text: label, color: Brand.ok)
+        case let .stream(source, _):
+            Badge(text: source.label, color: Brand.ok)
         }
     }
 }

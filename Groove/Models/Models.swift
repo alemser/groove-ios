@@ -550,8 +550,20 @@ struct ApplyReleaseTrackError: Decodable {
 /// groove-display). Streams are never recognised, so `playback` stays
 /// inactive while one plays and this is the only word on it.
 struct StreamingPlayback: Decodable, Equatable {
-    /// "airplay" or "bluetooth".
-    var source: String
+    /// The receiver playing it: `source` on the wire, "airplay" or "bluetooth".
+    enum Source: String, Decodable, Equatable {
+        case airPlay = "airplay"
+        case bluetooth
+
+        /// Anything but "bluetooth" is AirPlay, the stream groove-display names by default.
+        init(from decoder: Decoder) throws {
+            self = (try? decoder.singleValueContainer().decode(String.self)) == Self.bluetooth.rawValue ? .bluetooth : .airPlay
+        }
+
+        var label: String { self == .bluetooth ? "Bluetooth" : "AirPlay" }
+    }
+
+    var source: Source
     var title: String?
     var artist: String?
     var album: String?
@@ -559,8 +571,13 @@ struct StreamingPlayback: Decodable, Equatable {
     /// As of the catalog's answer; advance it from when the answer arrived.
     var positionMs: Int64?
     var artworkUrl: String?
+    /// The stream's format as groove-display reports it ("44100", "16",
+    /// "SBC"), each nil when the stream does not say.
+    var samplerate: String?
+    var bitdepth: String?
+    var codec: String?
 
-    var sourceLabel: String { source == "bluetooth" ? "Bluetooth" : "AirPlay" }
+    var sourceLabel: String { source.label }
 }
 
 struct CatalogStatus: Decodable {
