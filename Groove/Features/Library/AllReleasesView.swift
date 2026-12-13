@@ -67,10 +67,9 @@ final class AllReleasesModel {
     }
 }
 
-/// Every release in the library, mine or reference — the iOS counterpart to
-/// the web studio's "Releases" page (`catalog-studio-library.html`). Distinct
-/// from the Library tab's grid, which hides zero-track editions; this is
-/// where those live on to be edited or removed.
+/// Every release in the library, mine or reference. Distinct from the Library
+/// tab's grid, which hides zero-track editions; this is where those live on to
+/// be edited or removed.
 struct AllReleasesView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(MessageCenter.self) private var messages

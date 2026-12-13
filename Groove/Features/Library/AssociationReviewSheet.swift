@@ -28,8 +28,7 @@ final class AssociationReviewModel {
     private var settings: AppSettings?
 
     /// Grouped by suggested release, with everything lacking a suggestion
-    /// bucketed into "Unlinked plays" — mirrors `catalog-studio.html`'s
-    /// `findGroupForPending`/`buildOrphanPendingGroup`.
+    /// bucketed into "Unlinked plays".
     var groups: [PendingAssociationGroup] {
         var order: [String] = []
         var buckets: [String: PendingAssociationGroup] = [:]
