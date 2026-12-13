@@ -71,7 +71,7 @@ struct StylusView: View {
                 }
                 StylusFormSections(draft: $firstDraft, catalog: model.catalog, catalogFailed: model.catalogFailed)
                 if model.inventory != nil {
-                    StylusMountToggleSection(mount: $firstMount)
+                    StylusMountToggleSection(mount: $firstMount, hasMounted: false)
                 }
                 firstSaveSection
             } else {

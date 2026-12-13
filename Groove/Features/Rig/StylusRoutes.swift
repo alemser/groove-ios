@@ -42,6 +42,7 @@ private struct StylusRouteSheet: View {
                 catalog: model.catalog,
                 catalogFailed: model.catalogFailed,
                 offersMount: model.inventory != nil,
+                hasMounted: model.mounted != nil,
                 save: { req, mount in
                     let written: Bool
                     switch target {

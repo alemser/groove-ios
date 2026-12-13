@@ -193,10 +193,13 @@ private struct StylusTextField: View {
 /// is mounted (the caller's initial value).
 struct StylusMountToggleSection: View {
     @Binding var mount: Bool
+    /// Whether a stylus is on the turntable now: the label then says it is stored.
+    let hasMounted: Bool
 
     var body: some View {
         Section {
-            Toggle("Put it on the turntable now (the stylus there now is stored)", isOn: $mount)
+            Toggle(hasMounted ? "Put it on the turntable now (the stylus there now is stored)" : "Put it on the turntable now",
+                   isOn: $mount)
         }
     }
 }
@@ -236,6 +239,8 @@ struct StylusFormSheet: View {
     /// Whether a new stylus goes on the turntable is asked only when the board
     /// has an inventory to store it in.
     let offersMount: Bool
+    /// Whether a stylus is on the turntable now, which a new one put on replaces.
+    let hasMounted: Bool
     let save: (StylusSaveRequest, _ mount: Bool) async -> StylusFormOutcome
     /// Runs a confirmed change; true when it was written.
     let perform: (StylusChange, _ at: Date?) async -> Bool
@@ -265,7 +270,7 @@ struct StylusFormSheet: View {
         }) {
             StylusFormSections(draft: $draft, catalog: catalog, catalogFailed: catalogFailed)
             if case .add = target, offersMount {
-                StylusMountToggleSection(mount: $mount)
+                StylusMountToggleSection(mount: $mount, hasMounted: hasMounted)
             }
         }
         .confirmationDialog("Replace stylus", isPresented: $confirmingReplace, titleVisibility: .visible) {
