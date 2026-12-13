@@ -23,11 +23,6 @@ struct Artwork: View {
     @Environment(AppSettings.self) private var settings
     @State private var loaded: (url: URL, image: UIImage)?
     @State private var failed = false
-    // A single transient blip fetching an external cover-art CDN over the
-    // LAN would otherwise leave the placeholder up for good, so a failed
-    // load is retried a couple of times before settling on the placeholder.
-    @State private var retryCount = 0
-    private let maxRetries = 2
 
     var body: some View {
         let url = settings.resolveArtwork(raw)
@@ -38,7 +33,7 @@ struct Artwork: View {
         return Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay { content(for: url) }
-            .task(id: LoadKey(url: url, attempt: retryCount)) { await load(url) }
+            .task(id: url) { await load(url) }
             .accessibilityLabel(label ?? "")
             .accessibilityHidden(label == nil)
     }
@@ -72,32 +67,14 @@ struct Artwork: View {
             )
     }
 
-    private struct LoadKey: Equatable {
-        let url: URL?
-        let attempt: Int
-    }
-
     private func load(_ url: URL?) async {
         guard let url else { return }
         if loaded?.url == url { return }
         failed = false
-        if retryCount > 0 {
-            try? await Task.sleep(for: .milliseconds(600 * Int64(retryCount)))
-            guard !Task.isCancelled else { return }
-        }
-        do {
-            let (data, response) = try await URLSession.shared.data(from: url)
-            guard !Task.isCancelled else { return }
-            guard (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
-                  let image = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
+        if let image = await ArtworkLoader.image(at: url) {
             withAnimation(.easeInOut(duration: 0.25)) { loaded = (url, image) }
-        } catch {
-            guard !Task.isCancelled else { return }
-            if retryCount < maxRetries {
-                retryCount += 1
-            } else {
-                failed = true
-            }
+        } else if !Task.isCancelled {
+            failed = true
         }
     }
 
@@ -121,6 +98,29 @@ struct Artwork: View {
         Brand.cardElevated.overlay(
             ProgressView().tint(Brand.muted).controlSize(.small)
         )
+    }
+}
+
+/// Fetches a cover. A single transient blip fetching an external cover-art
+/// CDN over the LAN would otherwise leave the placeholder up for good, so a
+/// failed load is retried a couple of times before giving up.
+enum ArtworkLoader {
+    static let maxRetries = 2
+
+    /// The cover at url, or nil when it can't be had or the task was cancelled.
+    static func image(at url: URL) async -> UIImage? {
+        for attempt in 0...maxRetries {
+            if attempt > 0 {
+                try? await Task.sleep(for: .milliseconds(600 * Int64(attempt)))
+            }
+            guard !Task.isCancelled else { return nil }
+            if let (data, response) = try? await URLSession.shared.data(from: url),
+               (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+               let image = UIImage(data: data) {
+                return image
+            }
+        }
+        return nil
     }
 }
 

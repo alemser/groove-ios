@@ -237,7 +237,7 @@ struct NowPlayingBadges: View {
                     Badge(text: position, color: Brand.muted)
                 }
             }
-        case let .stream(label):
+        case let .stream(label, _):
             Badge(text: label, color: Brand.ok)
         }
     }

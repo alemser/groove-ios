@@ -17,8 +17,15 @@ struct NowPlayingTrack {
     enum Kind {
         /// A record: its media format and side/track position.
         case record(mediaFormat: String?, trackPosition: String?)
-        /// AirPlay or Bluetooth, by name.
-        case stream(label: String)
+        /// AirPlay or Bluetooth, by name, with the format it reports.
+        case stream(label: String, format: StreamFormat)
+    }
+
+    /// A stream's format as groove-display reports it: "44100", "16", "SBC".
+    struct StreamFormat: Equatable {
+        var sampleRate: String?
+        var bitDepth: String?
+        var codec: String?
     }
 
     var artworkUrl: String?
@@ -42,7 +49,8 @@ struct NowPlayingTrack {
         album = s.album?.nonEmpty
         isRecognizing = false
         durationMs = s.durationMs
-        kind = .stream(label: s.sourceLabel)
+        kind = .stream(label: s.sourceLabel,
+                       format: StreamFormat(sampleRate: s.samplerate, bitDepth: s.bitdepth, codec: s.codec))
         trackId = nil
     }
 

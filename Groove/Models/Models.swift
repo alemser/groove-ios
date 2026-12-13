@@ -559,6 +559,11 @@ struct StreamingPlayback: Decodable, Equatable {
     /// As of the catalog's answer; advance it from when the answer arrived.
     var positionMs: Int64?
     var artworkUrl: String?
+    /// The stream's format as groove-display reports it ("44100", "16",
+    /// "SBC"), each nil when the stream does not say.
+    var samplerate: String?
+    var bitdepth: String?
+    var codec: String?
 
     var sourceLabel: String { source == "bluetooth" ? "Bluetooth" : "AirPlay" }
 }
