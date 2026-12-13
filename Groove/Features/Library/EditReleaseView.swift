@@ -413,22 +413,6 @@ struct EditReleaseView: View {
         return Int64((m * 60 + s) * 1000)
     }
 
-    /// A side reference like "A1" or "1-B", or nil for anything else.
-    private static func vinylSideAndTrack(_ raw: String?) -> (side: String, track: Int)? {
-        let value = (raw ?? "").trimmingCharacters(in: .whitespaces).uppercased()
-        guard !value.isEmpty else { return nil }
-        for pattern in [#"^([A-D])[-.]?(\d{1,2})$"#, #"^(\d{1,2})[-.]?([A-D])$"#] {
-            guard let re = try? NSRegularExpression(pattern: pattern),
-                  let m = re.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
-                  let r1 = Range(m.range(at: 1), in: value), let r2 = Range(m.range(at: 2), in: value)
-            else { continue }
-            let a = String(value[r1]), b = String(value[r2])
-            if let n = Int(b) { return (a, n) }
-            if let n = Int(a) { return (b, n) }
-        }
-        return nil
-    }
-
     private static func isPlainNumber(_ raw: String?) -> Bool {
         let value = (raw ?? "").trimmingCharacters(in: .whitespaces)
         guard let n = Int(value) else { return false }
@@ -450,7 +434,7 @@ struct EditReleaseView: View {
     /// side A becomes A3. Best effort by design — anything that is neither a
     /// plain number nor a side reference ("1-3", "AA") is left as typed.
     private func renumber() {
-        let refs = tracklist.map { Self.vinylSideAndTrack($0.position) }
+        let refs = tracklist.map { Format.vinylSideAndTrack($0.position) }
         let vinyl = refs.contains { $0 != nil }
         var counters: [String: Int] = [:]
         var side = ""

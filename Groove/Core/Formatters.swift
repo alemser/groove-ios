@@ -120,4 +120,15 @@ enum Format {
         }
         return "Track \(pos)"
     }
+
+    /// A side reference like "A1", "a-02" or "1-B" as side and track, or nil
+    /// for anything else: sides A to D, as groove-display's panel reads them
+    /// (`fbui/format.go` `parseVinylRef`). The tracklist editor renumbers
+    /// only what this accepts; Now Playing in focus shows it as the panel does.
+    static func vinylSideAndTrack(_ raw: String?) -> (side: String, track: Int)? {
+        guard let value = raw?.uppercased().nonEmpty else { return nil }
+        if let m = value.wholeMatch(of: /([A-D])\s*[-.]?\s*(\d{1,2})/), let n = Int(m.2) { return (String(m.1), n) }
+        if let m = value.wholeMatch(of: /(\d{1,2})\s*[-.]?\s*([A-D])/), let n = Int(m.1) { return (String(m.2), n) }
+        return nil
+    }
 }

@@ -193,11 +193,10 @@ struct CoverShadow: View {
     }
 }
 
-/// The panel's source glyphs (`drawIcon`, `drawVinyl`), drawn in a square.
+/// The panel's source glyphs (`drawIcon`, `drawVinyl`), drawn in a square:
+/// each source's own, and the vinyl one in the clock's wordmark.
 struct DisplayGlyph: View {
-    enum Kind { case airPlay, bluetooth, vinyl, cd, cassette, physical }
-
-    let kind: Kind
+    let kind: DisplayScene.Source
     let color: Color
 
     var body: some View {

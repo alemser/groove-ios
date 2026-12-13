@@ -69,8 +69,8 @@ struct DisplayScene: Equatable {
         case let .record(mediaFormat, trackPosition):
             source = Source(mediaFormat: mediaFormat)
             chips = Self.recordChips(source, trackPosition)
-        case let .stream(label, format):
-            source = label == Source.bluetooth.rawValue ? .bluetooth : .airPlay
+        case let .stream(stream, format):
+            source = stream == .bluetooth ? .bluetooth : .airPlay
             chips = Self.streamChips(source, format)
         }
         if track.isRecognizing {
@@ -88,16 +88,24 @@ struct DisplayScene: Equatable {
         }
     }
 
-    /// Between two tracks of a record, when `/status` names nothing yet: the
-    /// record is not playing a track, so the dot is off.
-    static let betweenTracks = DisplayScene(source: .physical, title: noTitle, corner: matchingCorner)
+    /// Between two tracks of a record (`PhasePhysicalIntertrack`): the panel
+    /// keeps the last track named on screen, its source, text, cover and
+    /// chips, with the "Identifying" corner and the dot off. With no track
+    /// to keep, a "—" on the physical source.
+    static func betweenTracks(after last: NowPlayingTrack?) -> DisplayScene {
+        var scene = last.map(DisplayScene.init) ?? DisplayScene(source: .physical, title: noTitle)
+        scene.corner = identifyingCorner
+        scene.playDot = false
+        return scene
+    }
 
-    private init(source: Source, title: String, corner: String?) {
+    /// The panel's corner between two tracks.
+    static let identifyingCorner = "Identifying"
+
+    private init(source: Source, title: String) {
         self.source = source
         self.title = title
         chips = []
-        self.corner = corner
-        playDot = false
     }
 
     /// The panel's title when there is none to show.
@@ -123,7 +131,7 @@ struct DisplayScene: Equatable {
     /// Rate and depth are the capture card's, not the record's, so none.
     static func recordChips(_ source: Source, _ position: String?) -> [Chip] {
         guard let ref = position.nonEmpty else { return [] }
-        if source == .vinyl, let (side, number) = vinylRef(ref) {
+        if source == .vinyl, let (side, number) = Format.vinylSideAndTrack(ref) {
             return [Chip(label: "Side \(side)", quality: false), Chip(label: "Track \(number)", quality: false)]
         }
         return [Chip(label: "Track \(ref)", quality: false)]
@@ -143,15 +151,5 @@ struct DisplayScene: Equatable {
     static func bitDepth(_ raw: String?) -> String? {
         guard let s = raw.nonEmpty else { return nil }
         return s.lowercased().contains("bit") ? s : "\(s) bit"
-    }
-
-    /// A vinyl position as side and track: "A2", "a-02", "2B".
-    static func vinylRef(_ raw: String) -> (side: String, track: String)? {
-        guard let s = raw.uppercased().nonEmpty else { return nil }
-        let sideFirst = /^([A-D])\s*[-.]?\s*(\d{1,2})$/
-        let trackFirst = /^(\d{1,2})\s*[-.]?\s*([A-D])$/
-        if let m = s.wholeMatch(of: sideFirst), let n = Int(m.2) { return (String(m.1), String(n)) }
-        if let m = s.wholeMatch(of: trackFirst), let n = Int(m.1) { return (String(m.2), String(n)) }
-        return nil
     }
 }

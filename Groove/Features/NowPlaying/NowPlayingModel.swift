@@ -17,8 +17,8 @@ struct NowPlayingTrack {
     enum Kind {
         /// A record: its media format and side/track position.
         case record(mediaFormat: String?, trackPosition: String?)
-        /// AirPlay or Bluetooth, by name, with the format it reports.
-        case stream(label: String, format: StreamFormat)
+        /// AirPlay or Bluetooth, with the format it reports.
+        case stream(source: StreamingPlayback.Source, format: StreamFormat)
     }
 
     /// A stream's format as groove-display reports it: "44100", "16", "SBC".
@@ -49,7 +49,7 @@ struct NowPlayingTrack {
         album = s.album?.nonEmpty
         isRecognizing = false
         durationMs = s.durationMs
-        kind = .stream(label: s.sourceLabel,
+        kind = .stream(source: s.source,
                        format: StreamFormat(sampleRate: s.samplerate, bitDepth: s.bitdepth, codec: s.codec))
         trackId = nil
     }
@@ -94,6 +94,17 @@ final class NowPlayingModel {
     /// transition flashed the full "Nothing playing" empty state.
     private(set) var lastActiveAt: Date?
     private let transitionGraceInterval: TimeInterval = 25
+
+    /// The last record track named while it played, and its position at that
+    /// answer. Between tracks groove-display keeps it on screen, its bar
+    /// frozen (`assemble` `applyTrackEcho`, `fbui` `progress`); Now Playing
+    /// in focus does too. Gone once the record has stopped.
+    struct HeldRecord {
+        var track: NowPlayingTrack
+        var positionMs: Int64?
+    }
+
+    private(set) var heldRecord: HeldRecord?
 
     private var poller: Poller?
 
@@ -166,15 +177,24 @@ final class NowPlayingModel {
 
     func refresh(_ service: CatalogService) async {
         do {
-            let next = try await service.status()
-            status = next
-            positionAnchoredAt = Date()
-            if next.playback.active { lastActiveAt = Date() }
+            apply(try await service.status())
             errorMessage = nil
         } catch {
             errorMessage = error.localizedForDisplay
         }
         hasLoadedOnce = true
+    }
+
+    /// Takes the catalog's answer, received at `now`.
+    func apply(_ next: CatalogStatus, at now: Date = Date()) {
+        status = next
+        positionAnchoredAt = now
+        if next.playback.active { lastActiveAt = now }
+        if next.playback.active, !next.playback.isRecognizing {
+            heldRecord = HeldRecord(track: NowPlayingTrack(next.playback), positionMs: next.playback.positionMs)
+        } else if !next.playback.active, !isLikelyTransitioning(at: now) {
+            heldRecord = nil
+        }
     }
 
     /// Says which pressing is playing: the answer to the edition question, or a

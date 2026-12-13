@@ -21,7 +21,8 @@ struct NowPlayingDisplayView: View {
     private static let closeVisibleFor: Duration = .seconds(4)
 
     var body: some View {
-        let scene = model.track.map(DisplayScene.init) ?? (model.isLikelyTransitioning() ? .betweenTracks : nil)
+        let between = model.track == nil && model.isLikelyTransitioning()
+        let scene = model.track.map(DisplayScene.init) ?? (between ? .betweenTracks(after: model.heldRecord?.track) : nil)
         let url = settings.resolveArtwork(scene?.artworkUrl)
         let art = cover.flatMap { $0.url == url ? $0.image : nil }
         GeometryReader { geo in
@@ -29,7 +30,10 @@ struct NowPlayingDisplayView: View {
             if !model.hasLoadedOnce || geo.size.width <= 0 || geo.size.height <= 0 {
                 ProgressView().tint(DisplayPalette.time).frame(width: geo.size.width, height: geo.size.height)
             } else if let scene {
-                DisplayPlaying(scene: scene, m: m, art: art)
+                // Between tracks the panel's bar stays where the last track left it.
+                let held = model.heldRecord?.positionMs
+                DisplayPlaying(scene: scene, m: m, art: art,
+                               position: between ? { _ in held } : { model.interpolatedPositionMs(at: $0) })
             } else {
                 DisplayClock(m: m, error: model.errorMessage)
             }
@@ -93,10 +97,11 @@ private enum DisplayFont {
 
 /// The panel while something plays (`buildPlaying`).
 private struct DisplayPlaying: View {
-    @Environment(NowPlayingModel.self) private var model
     let scene: DisplayScene
     let m: DisplayMetrics
     let art: UIImage?
+    /// The position the bar shows at each tick.
+    let position: (Date) -> Int64?
     @State private var tint: (key: TintKey, image: UIImage)?
 
     private struct TintKey: Equatable {
@@ -206,7 +211,7 @@ private struct DisplayPlaying: View {
         let t = m.t
         let size: CGFloat = 14.08 * t
         return HStack(spacing: 0) {
-            DisplayGlyph(kind: glyph, color: DisplayPalette.icon)
+            DisplayGlyph(kind: scene.source, color: DisplayPalette.icon)
                 .frame(width: 30 * t, height: 30 * t)
                 .padding(.leading, 15 * t)
             Text(scene.source.rawValue.uppercased())
@@ -224,17 +229,6 @@ private struct DisplayPlaying: View {
         .background(Capsule().fill(DisplayPalette.pillBG))
         .overlay(Capsule().strokeBorder(DisplayPalette.pillEdge, lineWidth: 1))
         .fixedSize()
-    }
-
-    private var glyph: DisplayGlyph.Kind {
-        switch scene.source {
-        case .airPlay: .airPlay
-        case .bluetooth: .bluetooth
-        case .cd: .cd
-        case .vinyl: .vinyl
-        case .cassette: .cassette
-        case .physical: .physical
-        }
     }
 
     /// The corner pill (`cornerPill`) in the source's accent, as the panel
@@ -258,9 +252,8 @@ private struct DisplayPlaying: View {
     private func progress(_ duration: Int64) -> some View {
         let t = m.t
         let barH = DisplayMetrics.barH * t
-        return TimelineView(.periodic(from: .now, by: PlaybackProgress.tick)) { context in
-            let pos = min(max(model.interpolatedPositionMs(at: context.date) ?? 0, 0), duration)
-            let fraction = PlaybackProgress.fraction(pos: pos, dur: duration)
+        return PlaybackTimeline(durationMs: duration, position: position) { raw, _, fraction in
+            let pos = min(max(raw ?? 0, 0), duration)
             VStack(spacing: 0) {
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 6 * t).fill(DisplayPalette.track)

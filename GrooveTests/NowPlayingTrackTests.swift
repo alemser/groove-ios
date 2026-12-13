@@ -44,8 +44,8 @@ final class NowPlayingTrackTests: XCTestCase {
         """))
         XCTAssertEqual(t.title, "So What")
         XCTAssertNil(t.trackId)
-        guard case let .stream(label, _) = t.kind else { return XCTFail("expected a stream") }
-        XCTAssertEqual(label, "Bluetooth")
+        guard case let .stream(source, _) = t.kind else { return XCTFail("expected a stream") }
+        XCTAssertEqual(source, .bluetooth)
     }
 
     func testStreamWithoutTitleIsNamedBySource() throws {
