@@ -7,13 +7,21 @@ import XCTest
 final class BoardNameTests: XCTestCase {
     override func tearDown() async throws { StubProtocol.reset() }
 
-    /// Settings connected to the stub as a board found by discovery, put back afterwards.
-    private func withBoard<T>(called boardName: String = "", _ call: (AppSettings) async throws -> T) async throws -> T {
+    private let sala = #"{"name":"Oceano Sala","default_name":"Oceano 8c72"}"#
+
+    /// The app's naming on settings connected to the stub as a board found by
+    /// discovery; the settings are put back afterwards.
+    private func withBoard<T>(
+        called boardName: String = "", _ call: (AppSettings, BoardNaming, MessageCenter) async throws -> T
+    ) async throws -> T {
         try await StubProtocol.withSettings { settings in
             let saved = (settings.deviceName, settings.boardName)
             defer { (settings.deviceName, settings.boardName) = saved }
             (settings.deviceName, settings.boardName) = ("oceano-8c72", boardName)
-            return try await call(settings)
+            let messages = MessageCenter()
+            let naming = BoardNaming()
+            naming.configure(settings, messages: messages)
+            return try await call(settings, naming, messages)
         }
     }
 
@@ -22,11 +30,11 @@ final class BoardNameTests: XCTestCase {
     }
 
     func testTheNameReadIsWhatTheAppShows() async throws {
-        answer(200, #"{"name":"Oceano Sala","default_name":"Oceano 8c72"}"#)
-        try await withBoard { settings in
-            let read = await BoardNaming(settings: settings).read()
+        answer(200, sala)
+        try await withBoard { settings, naming, _ in
+            await naming.refresh()
             XCTAssertEqual(StubProtocol.lastPath, "/system/name")
-            XCTAssertEqual(read?.chosen, "Oceano Sala")
+            XCTAssertEqual(naming.current?.chosen, "Oceano Sala")
             XCTAssertEqual(settings.boardTitle, "Oceano Sala")
             XCTAssertEqual(settings.deviceName, "oceano-8c72", "a rename must not change what the board is known by")
         }
@@ -34,34 +42,75 @@ final class BoardNameTests: XCTestCase {
 
     func testAnEmptyNameGoesBackToTheDefault() async throws {
         answer(200, #"{"name":"Oceano 8c72","default_name":"Oceano 8c72"}"#)
-        try await withBoard(called: "Oceano Sala") { settings in
-            let renamed = try await BoardNaming(settings: settings).rename("")
+        try await withBoard(called: "Oceano Sala") { settings, naming, _ in
+            await naming.rename("")
             XCTAssertEqual(StubProtocol.lastMethod, "PUT")
             XCTAssertEqual(StubProtocol.lastBody.map { String(decoding: $0, as: UTF8.self) }, #"{"name":""}"#)
-            XCTAssertEqual(renamed?.chosen, "")
+            XCTAssertEqual(naming.draft, "")
             XCTAssertEqual(settings.boardTitle, "Oceano 8c72")
         }
     }
 
     func testARefusedNameSaysWhyAndKeepsTheOldOne() async throws {
         answer(409, #"{"error":"Another Oceano on your network already has this name."}"#)
-        try await withBoard(called: "Oceano Sala") { settings in
-            do {
-                _ = try await BoardNaming(settings: settings).rename("Oceano Quarto")
-                XCTFail("a 409 read as a rename")
-            } catch {
-                XCTAssertEqual(error.localizedForDisplay, "Another Oceano on your network already has this name.")
-            }
+        try await withBoard(called: "Oceano Sala") { settings, naming, messages in
+            await naming.rename("Oceano Quarto")
+            XCTAssertEqual(messages.current?.text, "Another Oceano on your network already has this name.")
+            XCTAssertNil(messages.current?.action, "the same name would be refused again")
+            XCTAssertEqual(naming.draft, "Oceano Quarto", "the field lost what was typed")
             XCTAssertEqual(settings.boardTitle, "Oceano Sala")
+            XCTAssertFalse(naming.isRenaming)
+        }
+    }
+
+    /// The answer comes while the app is already on another board.
+    func testALateAnswerIsNotTheNewBoardsName() async throws {
+        answer(200, sala)
+        try await withBoard { settings, naming, _ in
+            StubProtocol.beforeAnswer = {
+                DispatchQueue.main.sync {
+                    XCTAssertTrue(naming.isRenaming)
+                    settings.host = StubProtocol.otherHost
+                    settings.boardName = "Oceano Quarto"
+                    XCTAssertFalse(naming.isRenaming, "the new board reads as being renamed")
+                }
+            }
+            await naming.rename("Oceano Sala")
+            XCTAssertEqual(settings.boardTitle, "Oceano Quarto")
+            XCTAssertNil(naming.current)
+        }
+    }
+
+    func testRetryDoesNotRenameAnotherBoard() async throws {
+        answer(502, #"{"error":"no answer"}"#)
+        try await withBoard { settings, naming, messages in
+            await naming.rename("Oceano Sala")
+            let sent = StubProtocol.requestCount
+            settings.host = StubProtocol.otherHost
+            let retry = try XCTUnwrap(messages.current?.action)
+            await retry.run()
+            XCTAssertEqual(StubProtocol.requestCount, sent, "the other board was asked to take the name")
+        }
+    }
+
+    func testTypingTheAddressOfTheSameBoardKeepsItsName() async throws {
+        try await withBoard(called: "Oceano Sala") { settings, _, _ in
+            let trial = AppSettings()
+            settings.moveTo(trial, found: nil)
+            XCTAssertEqual(settings.boardTitle, "Oceano Sala")
+            trial.host = StubProtocol.otherHost
+            // `trial` shares the stored defaults only; `settings` still has the first host.
+            settings.moveTo(trial, found: nil)
+            XCTAssertEqual(settings.boardTitle, "Oceano")
         }
     }
 
     /// A board a release behind has no `/system/name`: the app shows what it always did.
     func testABoardWithoutNamesIsCalledByItsServiceName() async throws {
         answer(404, "404 page not found")
-        try await withBoard { settings in
-            let read = await BoardNaming(settings: settings).read()
-            XCTAssertNil(read)
+        try await withBoard { settings, naming, _ in
+            await naming.refresh()
+            XCTAssertNil(naming.current)
             XCTAssertEqual(settings.boardTitle, "oceano-8c72")
             settings.deviceName = ""
             XCTAssertEqual(settings.boardTitle, "Oceano")

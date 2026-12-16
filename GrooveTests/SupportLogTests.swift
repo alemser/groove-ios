@@ -69,9 +69,13 @@ final class SupportLogTests: XCTestCase {
 /// the pressing playing).
 final class StubProtocol: URLProtocol {
     static let host = "oceano.test"
+    /// Another board, for what must not reach it.
+    static let otherHost = "other.test"
     nonisolated(unsafe) static var answer: (status: Int, headers: [String: String], body: Data)?
     /// An answer for one path, ahead of `answer`: a screen that reads several routes at once.
     nonisolated(unsafe) static var answers: [String: (status: Int, headers: [String: String], body: Data)] = [:]
+    /// Runs once a request arrived and before it is answered: what the app does meanwhile.
+    nonisolated(unsafe) static var beforeAnswer: (() -> Void)?
     nonisolated(unsafe) static var lastPath: String?
     nonisolated(unsafe) static var lastMethod: String?
     nonisolated(unsafe) static var lastContentType: String?
@@ -118,6 +122,7 @@ final class StubProtocol: URLProtocol {
     static func reset() {
         answer = nil
         answers = [:]
+        beforeAnswer = nil
         lastPath = nil
         lastMethod = nil
         lastContentType = nil
@@ -126,7 +131,7 @@ final class StubProtocol: URLProtocol {
         requests = []
     }
 
-    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == host }
+    override class func canInit(with request: URLRequest) -> Bool { [host, otherHost].contains(request.url?.host) }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
@@ -136,6 +141,7 @@ final class StubProtocol: URLProtocol {
         Self.lastBody = request.httpBody ?? request.httpBodyStream.map(Self.read)
         Self.requestCount += 1
         Self.requests.append((Self.lastMethod, Self.lastPath, Self.lastBody))
+        Self.beforeAnswer?()
         guard let answer = request.url.flatMap({ Self.answers[$0.path] }) ?? Self.answer, let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil, headerFields: answer.headers) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))

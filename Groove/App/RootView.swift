@@ -24,6 +24,7 @@ struct MainTabView: View {
     @Environment(NowPlayingModel.self) private var nowPlaying
     @Environment(MessageCenter.self) private var messages
     @Environment(UpdateCenter.self) private var updates
+    @Environment(BoardNaming.self) private var naming
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -79,6 +80,7 @@ struct MainTabView: View {
         .task { nowPlaying.start(settings) }
         .task {
             updates.configure(settings, messages: messages)
+            naming.configure(settings, messages: messages)
             await updates.connected()
         }
         .onChange(of: settings.host) { _, _ in

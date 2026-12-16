@@ -29,6 +29,8 @@ final class CatalogDiscovery {
 
     private var browser: NWBrowser?
     private var resolvedHostsByID: [String: DiscoveredCatalogHost] = [:]
+    /// The name each service announces now: one can change while its service resolves.
+    private var boardNamesByID: [String: String] = [:]
     private var resolvingIDs: Set<String> = []
     private var resolvedIDs: Set<String> = []
 
@@ -62,6 +64,7 @@ final class CatalogDiscovery {
         resolvingIDs.removeAll()
         resolvedIDs.removeAll()
         resolvedHostsByID.removeAll()
+        boardNamesByID.removeAll()
         hosts = []
     }
 
@@ -76,6 +79,7 @@ final class CatalogDiscovery {
             resolvingIDs.remove(id)
         }
         // A rename arrives as a new TXT record on a service already listed.
+        boardNamesByID = Dictionary(found.map { ($0.id, $0.boardName) }, uniquingKeysWith: { $1 })
         for meta in found {
             resolvedHostsByID[meta.id]?.boardName = meta.boardName
         }
@@ -94,7 +98,7 @@ final class CatalogDiscovery {
                 guard ok else { return }
                 self.resolvedIDs.insert(meta.id)
                 self.resolvedHostsByID[meta.id] = DiscoveredCatalogHost(
-                    id: meta.id, serviceName: meta.name, boardName: meta.boardName,
+                    id: meta.id, serviceName: meta.name, boardName: self.boardNamesByID[meta.id] ?? "",
                     host: resolved.host, port: resolved.port
                 )
                 self.publish()

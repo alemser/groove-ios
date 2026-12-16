@@ -9,6 +9,7 @@ struct GrooveApp: App {
     @State private var nowPlaying = NowPlayingModel()
     @State private var messages = MessageCenter()
     @State private var updates = UpdateCenter()
+    @State private var naming = BoardNaming()
 
     var body: some Scene {
         WindowGroup {
@@ -19,6 +20,7 @@ struct GrooveApp: App {
                 .environment(nowPlaying)
                 .environment(messages)
                 .environment(updates)
+                .environment(naming)
                 .tint(Brand.accent)
                 .preferredColorScheme(.dark)
         }

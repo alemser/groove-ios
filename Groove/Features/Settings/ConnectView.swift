@@ -270,11 +270,7 @@ struct ConnectView: View {
         trial.scheme = scheme
         do {
             _ = try await CatalogService(settings: trial).status()
-            settings.host = trial.host
-            settings.port = trial.port
-            settings.scheme = trial.scheme
-            settings.deviceName = pendingDiscovered?.serviceName ?? ""
-            settings.boardName = pendingDiscovered?.boardName ?? ""
+            settings.moveTo(trial, found: pendingDiscovered)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             probe = .idle
             // No-op on first run (nothing presenting this view yet); closes

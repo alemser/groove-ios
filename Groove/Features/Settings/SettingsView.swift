@@ -20,6 +20,7 @@ struct SettingsView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(MessageCenter.self) private var messages
     @Environment(UpdateCenter.self) private var updates
+    @Environment(BoardNaming.self) private var naming
 
     @State private var streamingStatusText: String?
     @State private var isSharingLogs = false
@@ -129,7 +130,7 @@ struct SettingsView: View {
             ShareSheet(file: file)
         }
         .task { await loadStreamingStatus() }
-        .task(id: settings.host) { await BoardNaming(settings: settings).read() }
+        .task(id: settings.host) { await naming.refresh() }
         .onAppear { Task { await updates.refresh() } }
     }
 
