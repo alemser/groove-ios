@@ -38,6 +38,19 @@ struct CatalogService {
         try await api.postNoContent("/system/poweroff")
     }
 
+    // MARK: The board's name
+
+    func boardName() async throws -> BoardName {
+        try await api.get("/system/name")
+    }
+
+    /// Renames the board, and AirPlay and Bluetooth with it; "" goes back to its
+    /// default name. Answers once the receivers restarted.
+    func renameBoard(_ name: String) async throws -> BoardName {
+        struct Body: Encodable { var name: String }
+        return try await api.put("/system/name", body: Body(name: name), timeout: APIClient.slowAnswerTimeout)
+    }
+
     // MARK: Board updates
     //
     // groove-catalog forwards these to groove-updater and its answer unchanged
@@ -268,7 +281,7 @@ struct CatalogService {
     /// keeps what they find as candidates. A failed job comes back complete,
     /// with or without candidates.
     func searchEnrichJobAgain(id: Int64) async throws {
-        try await api.postNoContent("/catalog/enrich/jobs/\(id)/search", timeout: APIClient.providerSearchTimeout)
+        try await api.postNoContent("/catalog/enrich/jobs/\(id)/search", timeout: APIClient.slowAnswerTimeout)
     }
 
     /// Copies a job's candidate into the user's own editable release, for a

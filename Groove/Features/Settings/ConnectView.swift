@@ -24,7 +24,7 @@ struct ConnectView: View {
     @State private var autoConnectTask: Task<Void, Never>?
     /// Set by select() right before connect() when the host came from
     /// discovery; nil for manual entry, where there's no discovered name.
-    @State private var pendingDeviceName: String?
+    @State private var pendingDiscovered: DiscoveredCatalogHost?
 
     /// How long discovery has to stay at a single Oceano before a first run
     /// connects to it on its own. Chosen: Oceanos answer one at a time
@@ -220,7 +220,7 @@ struct ConnectView: View {
         host = discovered.host
         port = String(discovered.port)
         scheme = "http"
-        pendingDeviceName = discovered.displayName
+        pendingDiscovered = discovered
         Task { await connect() }
     }
 
@@ -246,7 +246,7 @@ struct ConnectView: View {
 
     private var connectButton: some View {
         Button {
-            pendingDeviceName = nil // manual entry — no discovered name to carry over
+            pendingDiscovered = nil // manual entry — no discovered name to carry over
             Task { await connect() }
         } label: {
             HStack {
@@ -273,7 +273,8 @@ struct ConnectView: View {
             settings.host = trial.host
             settings.port = trial.port
             settings.scheme = trial.scheme
-            settings.deviceName = pendingDeviceName ?? ""
+            settings.deviceName = pendingDiscovered?.serviceName ?? ""
+            settings.boardName = pendingDiscovered?.boardName ?? ""
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             probe = .idle
             // No-op on first run (nothing presenting this view yet); closes

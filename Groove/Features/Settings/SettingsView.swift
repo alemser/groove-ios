@@ -129,6 +129,7 @@ struct SettingsView: View {
             ShareSheet(file: file)
         }
         .task { await loadStreamingStatus() }
+        .task(id: settings.host) { await BoardNaming(settings: settings).read() }
         .onAppear { Task { await updates.refresh() } }
     }
 
@@ -186,7 +187,7 @@ struct SettingsView: View {
                     .foregroundStyle(Brand.teal)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(settings.deviceName.nonEmpty ?? "Oceano")
+                Text(settings.boardTitle)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Brand.text)
                 if settings.baseURL != nil {

@@ -16,14 +16,34 @@ struct DeviceView: View {
     @State private var isSendingPower = false
     @State private var powerStatus: String?
     @State private var backup = BackupModel()
+    /// Nil until the board answers, and on a board whose release has no names:
+    /// Rename shows only with it.
+    @State private var boardName: BoardName?
+    @State private var isAskingName = false
+    @State private var nameText = ""
+    @State private var isRenaming = false
 
     var body: some View {
         Form {
             Section {
-                InfoRow(label: "Name", value: settings.deviceName.nonEmpty ?? "Oceano")
+                InfoRow(label: "Name", value: settings.boardTitle)
                 InfoRow(label: "Address", value: settings.baseURL != nil ? "\(settings.host):\(settings.port)" : "Not connected", mono: true)
                 if let version = updates.status?.installedLabel {
                     InfoRow(label: "Version", value: version)
+                }
+                if let boardName {
+                    Button {
+                        nameText = boardName.chosen
+                        isAskingName = true
+                    } label: {
+                        Label(isRenaming ? "Renaming…" : "Rename Oceano", systemImage: "pencil")
+                    }
+                    .disabled(isRenaming)
+                }
+            } footer: {
+                if boardName != nil {
+                    Text("The name AirPlay, Bluetooth and this app show.")
+                        .foregroundStyle(Brand.muted)
                 }
             }
 
@@ -87,9 +107,17 @@ struct DeviceView: View {
         }
         .scrollContentBackground(.hidden)
         .grooveScreenBackground()
-        .navigationTitle(settings.deviceName.nonEmpty ?? "Oceano")
+        .navigationTitle(settings.boardTitle)
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadAudioInputStatus() }
+        .task(id: settings.host) { boardName = await BoardNaming(settings: settings).read() }
+        .alert("Rename Oceano", isPresented: $isAskingName, presenting: boardName) { current in
+            TextField(current.defaultName, text: $nameText)
+            Button("Save") { Task { await rename() } }
+            Button("Cancel", role: .cancel) {}
+        } message: { current in
+            Text("AirPlay and Bluetooth restart with the new name, so what they play stops. Leave empty for “\(current.defaultName)”.")
+        }
         .task {
             backup.configure(settings, messages: messages)
             await backup.load()
@@ -150,6 +178,16 @@ struct DeviceView: View {
             }
         } catch {
             audioInputStatusText = "Unavailable"
+        }
+    }
+
+    private func rename() async {
+        let name = nameText
+        // Busy again on the message's Retry.
+        await messages.attempt {
+            isRenaming = true
+            defer { isRenaming = false }
+            boardName = try await BoardNaming(settings: settings).rename(name)
         }
     }
 

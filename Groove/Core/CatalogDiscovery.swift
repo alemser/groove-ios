@@ -5,9 +5,15 @@ import dnssd
 
 struct DiscoveredCatalogHost: Identifiable, Equatable {
     let id: String
-    let displayName: String
+    /// Its Bonjour service name, the board's host name: never changes.
+    let serviceName: String
+    /// The name its owner gave it, from the service's TXT record; empty on a
+    /// board whose release doesn't announce one.
+    var boardName: String
     let host: String
     let port: Int
+
+    var displayName: String { boardName.nonEmpty ?? serviceName }
 }
 
 /// Bonjour auto-discovery for `groove-catalog` servers on the LAN — an
@@ -30,7 +36,7 @@ final class CatalogDiscovery {
         guard !isBrowsing else { return }
         let params = NWParameters.tcp
         params.includePeerToPeer = true
-        let descriptor = NWBrowser.Descriptor.bonjour(type: "_http._tcp", domain: "local.")
+        let descriptor = NWBrowser.Descriptor.bonjourWithTXTRecord(type: "_http._tcp", domain: "local.")
         let browser = NWBrowser(for: descriptor, using: params)
         self.browser = browser
 
@@ -69,7 +75,11 @@ final class CatalogDiscovery {
             resolvedIDs.remove(id)
             resolvingIDs.remove(id)
         }
-        hosts = Array(resolvedHostsByID.values).sorted { $0.displayName < $1.displayName }
+        // A rename arrives as a new TXT record on a service already listed.
+        for meta in found {
+            resolvedHostsByID[meta.id]?.boardName = meta.boardName
+        }
+        publish()
 
         for meta in found {
             guard !resolvedIDs.contains(meta.id), !resolvingIDs.contains(meta.id) else { continue }
@@ -83,11 +93,17 @@ final class CatalogDiscovery {
                 self.resolvingIDs.remove(meta.id)
                 guard ok else { return }
                 self.resolvedIDs.insert(meta.id)
-                let item = DiscoveredCatalogHost(id: meta.id, displayName: meta.name, host: resolved.host, port: resolved.port)
-                self.resolvedHostsByID[meta.id] = item
-                self.hosts = Array(self.resolvedHostsByID.values).sorted { $0.displayName < $1.displayName }
+                self.resolvedHostsByID[meta.id] = DiscoveredCatalogHost(
+                    id: meta.id, serviceName: meta.name, boardName: meta.boardName,
+                    host: resolved.host, port: resolved.port
+                )
+                self.publish()
             }
         }
+    }
+
+    private func publish() {
+        hosts = resolvedHostsByID.values.sorted { $0.displayName < $1.displayName }
     }
 
     private static func isCatalogService(host: String, port: Int) async -> Bool {
@@ -108,10 +124,12 @@ final class CatalogDiscovery {
         return true
     }
 
-    nonisolated private static func extractServiceMeta(from result: NWBrowser.Result) -> (id: String, name: String, type: String, domain: String)? {
+    nonisolated private static func extractServiceMeta(from result: NWBrowser.Result) -> (id: String, name: String, type: String, domain: String, boardName: String)? {
         switch result.endpoint {
         case let .service(name, type, domain, _):
-            return (id: "\(name)|\(type)|\(domain)", name: name, type: type, domain: domain)
+            var boardName = ""
+            if case let .bonjour(txt) = result.metadata { boardName = txt["name"] ?? "" }
+            return (id: "\(name)|\(type)|\(domain)", name: name, type: type, domain: domain, boardName: boardName)
         default:
             return nil
         }
