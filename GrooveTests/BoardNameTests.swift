@@ -81,6 +81,16 @@ final class BoardNameTests: XCTestCase {
         }
     }
 
+    func testTheFieldOpensOnTheLastNameThatWasNotSaved() async throws {
+        try await withBoard { _, naming, _ in
+            answer(409, #"{"error":"Another Oceano on your network already has this name."}"#)
+            await naming.rename("Oceano Quarto")
+            answer(503, #"{"error":"Oceano is still changing its name. Try again in a minute."}"#)
+            await naming.rename("Oceano Sala")
+            XCTAssertEqual(naming.draft, "Oceano Sala")
+        }
+    }
+
     func testRetryDoesNotRenameAnotherBoard() async throws {
         answer(502, #"{"error":"no answer"}"#)
         try await withBoard { settings, naming, messages in

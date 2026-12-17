@@ -3,14 +3,14 @@ import Observation
 
 /// The connected board's name, app-wide: read and changed here, and kept in
 /// `AppSettings` for every screen that shows it. The board owns the name.
-/// What was read, refused or is being changed belongs to one board
+/// What was read, not saved or is being changed belongs to one board
 /// (`AppSettings.host`): after the app moves to another, none of it counts.
 @MainActor
 @Observable
 final class BoardNaming {
     private var answer: (host: String, name: BoardName)?
-    /// The name the board refused: the field opens on it, so it isn't typed again.
-    private var refused: (host: String, name: String)?
+    /// The last name the board didn't take: the field opens on it, so it isn't typed again.
+    private var unsaved: (host: String, name: String)?
     private var renamingHost: String?
 
     private var settings: AppSettings?
@@ -29,7 +29,7 @@ final class BoardNaming {
     var current: BoardName? { answer?.host == settings?.host ? answer?.name : nil }
 
     /// What the rename field starts with.
-    var draft: String { refused?.host == settings?.host ? refused?.name ?? "" : current?.chosen ?? "" }
+    var draft: String { unsaved?.host == settings?.host ? unsaved?.name ?? "" : current?.chosen ?? "" }
 
     var isRenaming: Bool { renamingHost != nil && renamingHost == settings?.host }
 
@@ -54,10 +54,10 @@ final class BoardNaming {
         defer { if renamingHost == host { renamingHost = nil } }
         do {
             keep(try await CatalogService(settings: settings).renameBoard(name), from: host)
-            refused = nil
+            unsaved = nil
         } catch {
+            unsaved = (host, name)
             if case let .http(status, _)? = error as? APIError, Self.refusedStatuses.contains(status) {
-                refused = (host, name)
                 messages?.error(error) // The same name would be refused again: no Retry.
             } else {
                 messages?.error(error, retry: { [weak self] in await self?.rename(name, on: host) })
