@@ -118,6 +118,23 @@ final class BoardNameTests: XCTestCase {
         }
     }
 
+    func testRetryOfAFailureBeforeDoesNothingBesideOrAfterANewerRename() async throws {
+        answer(502, #"{"error":"no answer"}"#)
+        try await withBoard { settings, naming, messages in
+            await naming.rename("Oceano Quarto")
+            let retry = try XCTUnwrap(messages.current?.action)
+            answer(200, sala)
+            let sent = StubProtocol.requestCount
+            let newer = Task { await naming.rename("Oceano Sala") }
+            while !naming.isRenaming { await Task.yield() }
+            await retry.run()
+            await newer.value
+            await retry.run()
+            XCTAssertEqual(StubProtocol.requestCount, sent + 1, "the board was asked again")
+            XCTAssertEqual(settings.boardTitle, "Oceano Sala")
+        }
+    }
+
     func testRetryDoesNotRenameAnotherBoard() async throws {
         answer(502, #"{"error":"no answer"}"#)
         try await withBoard { settings, naming, messages in

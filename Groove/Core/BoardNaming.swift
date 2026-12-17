@@ -48,6 +48,13 @@ final class BoardNaming {
         await rename(name, on: settings.host)
     }
 
+    /// Sends the last name not saved: the message offering this stays up through later
+    /// renames, so the name it was made for may be replaced, on its way or saved.
+    private func retryRename(on host: String) async {
+        guard renamingHost != host, let name = unsaved[host] else { return }
+        await rename(name, on: host)
+    }
+
     private func rename(_ name: String, on host: String) async {
         // Retry after the app moved to another board must not rename that one.
         guard let settings, settings.host == host else { return }
@@ -61,11 +68,7 @@ final class BoardNaming {
             if case let .http(status, _)? = error as? APIError, Self.refusedStatuses.contains(status) {
                 messages?.error(error) // The same name would be refused again: no Retry.
             } else {
-                // The name in the field: one message stands for two failures that read the same.
-                messages?.error(error, retry: { [weak self] in
-                    guard let self else { return }
-                    await self.rename(self.draft, on: host)
-                })
+                messages?.error(error, retry: { [weak self] in await self?.retryRename(on: host) })
             }
         }
     }
