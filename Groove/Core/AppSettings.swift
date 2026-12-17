@@ -42,12 +42,17 @@ final class AppSettings {
     /// discovery saw it, nil when the address was typed. Typing the address it is
     /// already on keeps the name it is called by.
     func moveTo(_ trial: AppSettings, found: DiscoveredCatalogHost?) {
-        let isSameBoard = trial.host == host && trial.port == port
+        let isSameBoard = isAt(host: trial.host, port: trial.port)
         host = trial.host
         port = trial.port
         scheme = trial.scheme
         deviceName = found?.serviceName ?? ""
         boardName = found?.boardName ?? (isSameBoard ? boardName : "")
+    }
+
+    /// Whether that is the address the app is on: a host name reads the same in any case.
+    func isAt(host: String, port: Int) -> Bool {
+        host.caseInsensitiveCompare(self.host) == .orderedSame && port == self.port
     }
 
     /// What the app calls the connected board.

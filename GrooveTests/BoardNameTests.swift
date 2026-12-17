@@ -96,10 +96,10 @@ final class BoardNameTests: XCTestCase {
     func testTypingTheAddressOfTheSameBoardKeepsItsName() async throws {
         try await withBoard(called: "Oceano Sala") { settings, _, _ in
             let trial = AppSettings()
+            trial.host = StubProtocol.host.uppercased()
             settings.moveTo(trial, found: nil)
             XCTAssertEqual(settings.boardTitle, "Oceano Sala")
             trial.host = StubProtocol.otherHost
-            // `trial` shares the stored defaults only; `settings` still has the first host.
             settings.moveTo(trial, found: nil)
             XCTAssertEqual(settings.boardTitle, "Oceano")
         }

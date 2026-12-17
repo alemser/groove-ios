@@ -207,9 +207,7 @@ struct ConnectView: View {
 
     /// The Oceano the app is connected to now, when Switch Server lists it.
     private func isCurrent(_ discovered: DiscoveredCatalogHost) -> Bool {
-        settings.isConfigured
-            && discovered.host.caseInsensitiveCompare(settings.host) == .orderedSame
-            && discovered.port == settings.port
+        settings.isConfigured && settings.isAt(host: discovered.host, port: discovered.port)
     }
 
     private func select(_ discovered: DiscoveredCatalogHost) {
