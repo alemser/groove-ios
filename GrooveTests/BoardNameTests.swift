@@ -91,6 +91,33 @@ final class BoardNameTests: XCTestCase {
         }
     }
 
+    /// Two failures that read the same show one message, the first one's.
+    func testRetrySendsTheLastNameTyped() async throws {
+        answer(502, #"{"error":"no answer"}"#)
+        try await withBoard { _, naming, messages in
+            await naming.rename("Oceano Quarto")
+            await naming.rename("Oceano Sala")
+            let sent = StubProtocol.requestCount
+            let retry = try XCTUnwrap(messages.current?.action)
+            await retry.run()
+            XCTAssertEqual(StubProtocol.requestCount, sent + 1)
+            XCTAssertEqual(naming.draft, "Oceano Sala", "Retry sent the name typed before")
+        }
+    }
+
+    /// Each board's field keeps its own text.
+    func testARenameOfAnotherBoardLeavesWhatWasTypedForThisOne() async throws {
+        try await withBoard { settings, naming, _ in
+            answer(409, #"{"error":"Another Oceano on your network already has this name."}"#)
+            await naming.rename("Oceano Sala")
+            settings.host = StubProtocol.otherHost
+            answer(200, sala)
+            await naming.rename("Oceano Quarto")
+            settings.host = StubProtocol.host
+            XCTAssertEqual(naming.draft, "Oceano Sala")
+        }
+    }
+
     func testRetryDoesNotRenameAnotherBoard() async throws {
         answer(502, #"{"error":"no answer"}"#)
         try await withBoard { settings, naming, messages in
@@ -109,6 +136,8 @@ final class BoardNameTests: XCTestCase {
             trial.host = StubProtocol.host.uppercased()
             settings.moveTo(trial, found: nil)
             XCTAssertEqual(settings.boardTitle, "Oceano Sala")
+            XCTAssertEqual(settings.deviceName, "oceano-8c72")
+            XCTAssertEqual(settings.host, StubProtocol.host, "an answer on its way would not be this board's")
             trial.host = StubProtocol.otherHost
             settings.moveTo(trial, found: nil)
             XCTAssertEqual(settings.boardTitle, "Oceano")

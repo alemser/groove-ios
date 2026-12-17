@@ -40,14 +40,17 @@ final class AppSettings {
 
     /// The app connects to a board that answered at `trial`'s address. `found` is how
     /// discovery saw it, nil when the address was typed. Typing the address it is
-    /// already on keeps the name it is called by.
+    /// already on keeps what is known of the board.
     func moveTo(_ trial: AppSettings, found: DiscoveredCatalogHost?) {
-        let isSameBoard = isAt(host: trial.host, port: trial.port)
-        host = trial.host
-        port = trial.port
         scheme = trial.scheme
-        deviceName = found?.serviceName ?? ""
-        boardName = found?.boardName ?? (isSameBoard ? boardName : "")
+        if !isAt(host: trial.host, port: trial.port) {
+            host = trial.host
+            port = trial.port
+            deviceName = ""
+            boardName = ""
+        }
+        if let found { deviceName = found.serviceName }
+        if let name = found?.boardName { boardName = name }
     }
 
     /// Whether that is the address the app is on: a host name reads the same in any case.

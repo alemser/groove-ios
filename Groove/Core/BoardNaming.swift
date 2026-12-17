@@ -9,8 +9,9 @@ import Observation
 @Observable
 final class BoardNaming {
     private var answer: (host: String, name: BoardName)?
-    /// The last name the board didn't take: the field opens on it, so it isn't typed again.
-    private var unsaved: (host: String, name: String)?
+    /// Per board (`AppSettings.host`), the last name it didn't take: the field opens on it,
+    /// so it isn't typed again.
+    private var unsaved: [String: String] = [:]
     private var renamingHost: String?
 
     private var settings: AppSettings?
@@ -29,7 +30,7 @@ final class BoardNaming {
     var current: BoardName? { answer?.host == settings?.host ? answer?.name : nil }
 
     /// What the rename field starts with.
-    var draft: String { unsaved?.host == settings?.host ? unsaved?.name ?? "" : current?.chosen ?? "" }
+    var draft: String { settings.flatMap { unsaved[$0.host] } ?? current?.chosen ?? "" }
 
     var isRenaming: Bool { renamingHost != nil && renamingHost == settings?.host }
 
@@ -54,13 +55,17 @@ final class BoardNaming {
         defer { if renamingHost == host { renamingHost = nil } }
         do {
             keep(try await CatalogService(settings: settings).renameBoard(name), from: host)
-            unsaved = nil
+            unsaved[host] = nil
         } catch {
-            unsaved = (host, name)
+            unsaved[host] = name
             if case let .http(status, _)? = error as? APIError, Self.refusedStatuses.contains(status) {
                 messages?.error(error) // The same name would be refused again: no Retry.
             } else {
-                messages?.error(error, retry: { [weak self] in await self?.rename(name, on: host) })
+                // The name in the field: one message stands for two failures that read the same.
+                messages?.error(error, retry: { [weak self] in
+                    guard let self else { return }
+                    await self.rename(self.draft, on: host)
+                })
             }
         }
     }
