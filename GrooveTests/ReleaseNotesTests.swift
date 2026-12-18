@@ -62,6 +62,15 @@ final class ReleaseNotesTests: XCTestCase {
         }
     }
 
+    /// A line that wraps to a group's name is still details: a group starts at the line's start.
+    func testAnIndentedGroupNameIsDetails() throws {
+        let notes = try XCTUnwrap(ReleaseNotes("New\n- Cover art: Sharper.\n  The blur is\n  Fixed\n- Search: Faster."))
+        XCTAssertEqual(notes.groups, [.init(kind: .new, items: [
+            .init(title: "Cover art", summary: "Sharper.", details: "The blur is Fixed"),
+            .init(title: "Search", summary: "Faster."),
+        ])])
+    }
+
     func testOnlyTheFirstColonEndsTheTitle() throws {
         let notes = try XCTUnwrap(ReleaseNotes("New\n- Side B: Two sides: one record."))
         XCTAssertEqual(notes.groups[0].items, [.init(title: "Side B", summary: "Two sides: one record.")])

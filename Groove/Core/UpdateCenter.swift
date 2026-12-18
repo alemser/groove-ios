@@ -138,7 +138,7 @@ final class UpdateCenter {
         await write { try await $0.remindAboutUpdate(release: release, remind) }
     }
 
-    /// The notice was closed without an answer to the board: "OK" for an install's
+    /// The notice was closed without an answer to the board: the button of an install's
     /// outcome, or swiped away. Swiping an available release away is "Remind me
     /// tomorrow", so it doesn't come back on every connection.
     func dismiss(_ notice: UpdateNotice) {

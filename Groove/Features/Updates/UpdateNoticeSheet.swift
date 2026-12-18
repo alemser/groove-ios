@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The update question or notice the app puts in front of the person when it
 /// reaches a board (`UpdateCenter.notice`). Swiping it away is the same as
-/// "Remind me tomorrow" for an available release and "OK" for an install's outcome;
+/// "Remind me tomorrow" for an available release and the button for an install's outcome;
 /// for the question it leaves the choice unanswered, and the app asks again on the
 /// next connection.
 struct UpdateNoticeSheet: View {

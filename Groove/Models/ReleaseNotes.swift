@@ -40,7 +40,7 @@ struct ReleaseNotes: Equatable {
         for line in text.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { continue }
-            if let kind = Kind(rawValue: trimmed) {
+            if !line.hasPrefix(" "), let kind = Kind(rawValue: trimmed) {
                 groups.append(Group(kind: kind, items: []))
                 continue
             }
