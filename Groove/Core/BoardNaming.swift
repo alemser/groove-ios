@@ -36,10 +36,10 @@ final class BoardNaming {
     /// Nil until the connected board answers, and on a board whose release has no names.
     var current: BoardName? { answer?.host == settings?.host ? answer?.name : nil }
 
-    /// The receivers that can be named: the ones switched on, on a board that names them.
+    /// The receivers that can be named: the ones switched on, once the board's names are read.
     var receivers: [StreamingExtraName] {
-        guard let current, let switchedOn, switchedOn.host == settings?.host else { return [] }
-        return switchedOn.receivers.filter { current.receiver($0) != nil }
+        guard current != nil, let switchedOn, switchedOn.host == settings?.host else { return [] }
+        return switchedOn.receivers
     }
 
     /// What the name field starts with.
@@ -62,9 +62,9 @@ final class BoardNaming {
     func refreshReceivers() async {
         guard let settings, settings.isConfigured else { return }
         let host = settings.host
-        guard let extras = try? await CatalogService(settings: settings).streamingExtras().extras,
+        guard let extras = try? await CatalogService(settings: settings).streamingExtras(),
               settings.host == host else { return }
-        switchedOn = (host, extras.filter(\.enabled).map(\.name))
+        switchedOn = (host, extras.switchedOn)
     }
 
     /// "" goes back to the name an empty field stands for (`BoardName.fallback`).
@@ -91,9 +91,9 @@ final class BoardNaming {
         } catch {
             unsaved[place] = name
             if case let .http(status, _)? = error as? APIError, Self.refusedStatuses.contains(status) {
-                messages?.error(error) // The same name would be refused again: no Retry.
+                messages?.error(error, subject: place.target.receiverTitle) // The same name would be refused again: no Retry.
             } else {
-                messages?.error(error, retry: { [weak self] in await self?.retryRename(place) })
+                messages?.error(error, subject: place.target.receiverTitle, retry: { [weak self] in await self?.retryRename(place) })
             }
         }
     }

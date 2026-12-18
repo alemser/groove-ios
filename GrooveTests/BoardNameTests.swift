@@ -7,7 +7,7 @@ import XCTest
 final class BoardNameTests: XCTestCase {
     override func tearDown() async throws { StubProtocol.reset() }
 
-    private let sala = #"{"name":"Oceano Sala","default_name":"Oceano 8c72"}"#
+    private let sala = #"{"name":"Oceano Sala","default_name":"Oceano 8c72","receivers":{"airplay":{"name":"Oceano Sala","own":false},"bluetooth":{"name":"Oceano Sala","own":false}}}"#
 
     /// The app's naming on settings connected to the stub as a board found by
     /// discovery; the settings are put back afterwards.
@@ -41,7 +41,7 @@ final class BoardNameTests: XCTestCase {
     }
 
     func testAnEmptyNameGoesBackToTheDefault() async throws {
-        answer(200, #"{"name":"Oceano 8c72","default_name":"Oceano 8c72"}"#)
+        answer(200, sala.replacingOccurrences(of: "Oceano Sala", with: "Oceano 8c72"))
         try await withBoard(called: "Oceano Sala") { settings, naming, _ in
             await naming.rename(.board, to: "")
             XCTAssertEqual(StubProtocol.lastMethod, "PUT")
@@ -90,7 +90,26 @@ final class BoardNameTests: XCTestCase {
         }
     }
 
-    /// Only a receiver that is on, on a board that names receivers, has a field.
+    /// The board fails both the same way, and the first message is still up: each
+    /// failure is told, and its Retry sends its own name.
+    func testTwoReceiversThatFailAlikeAreEachToldAndRetried() async throws {
+        answer(502, #"{"error":"no answer"}"#)
+        try await withBoard { _, naming, messages in
+            await naming.rename(.receiver(.airplay), to: "AirPlay Sala")
+            await naming.rename(.receiver(.bluetooth), to: "Som")
+            answer(200, ownAirPlay)
+            for (text, path) in [("AirPlay: no answer", "airplay"), ("Bluetooth: no answer", "bluetooth")] {
+                let message = try XCTUnwrap(messages.current)
+                XCTAssertEqual(message.text, text)
+                await message.action?.run()
+                XCTAssertEqual(StubProtocol.lastPath, "/system/name/\(path)")
+                messages.dismiss(message)
+            }
+            XCTAssertNil(messages.current)
+        }
+    }
+
+    /// Only a receiver that is on has a field.
     func testTheReceiversThatCanBeNamed() async throws {
         let extras = #"{"available":true,"extras":[{"name":"airplay","installed":true,"enabled":true},{"name":"bluetooth","installed":true,"enabled":false}]}"#
         try await withBoard { settings, naming, _ in
@@ -100,11 +119,6 @@ final class BoardNameTests: XCTestCase {
             answer(200, ownAirPlay)
             await naming.refresh()
             XCTAssertEqual(naming.receivers, [.airplay])
-            answer(200, sala)
-            await naming.refresh()
-            XCTAssertEqual(naming.receivers, [], "this board's receivers can't be named")
-            answer(200, ownAirPlay)
-            await naming.refresh()
             settings.host = StubProtocol.otherHost
             XCTAssertEqual(naming.receivers, [])
         }

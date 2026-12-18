@@ -153,8 +153,8 @@ struct SettingsView: View {
     private func loadStreamingStatus() async {
         guard settings.isConfigured else { return }
         do {
-            let on = try await CatalogService(settings: settings).streamingExtras().extras.filter(\.enabled)
-            streamingStatusText = on.isEmpty ? "Off" : on.map(\.name.title).joined(separator: ", ")
+            let on = try await CatalogService(settings: settings).streamingExtras().switchedOn
+            streamingStatusText = on.isEmpty ? "Off" : on.map(\.title).joined(separator: ", ")
         } catch {
             streamingStatusText = "Unavailable"
         }

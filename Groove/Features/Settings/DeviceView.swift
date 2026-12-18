@@ -53,7 +53,7 @@ struct DeviceView: View {
                             askName(target)
                         } label: {
                             LabeledContent {
-                                Text(naming.renaming == target ? "Renaming…" : current.receiver(receiver)?.name ?? "")
+                                Text(naming.renaming == target ? "Renaming…" : current.receiver(receiver).name)
                             } label: {
                                 Text(target.title).foregroundStyle(Brand.text)
                             }

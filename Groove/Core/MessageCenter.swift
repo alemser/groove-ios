@@ -46,8 +46,10 @@ final class MessageCenter {
     var current: Message? { queue.first }
 
     /// An action failed. The text is `localizedForDisplay`'s: no screen words an error itself.
-    func error(_ error: Error, retry: (@MainActor () async -> Void)? = nil) {
-        post(Message(text: error.localizedForDisplay, isError: true, action: retry.map { MessageAction(title: "Retry", run: $0) }))
+    /// `subject` names what failed where several things can fail alike, so each is told.
+    func error(_ error: Error, subject: String? = nil, retry: (@MainActor () async -> Void)? = nil) {
+        let text = [subject, error.localizedForDisplay].compactMap(\.self).joined(separator: ": ")
+        post(Message(text: text, isError: true, action: retry.map { MessageAction(title: "Retry", run: $0) }))
     }
 
     /// An action failed on the phone itself, with no error to word.
