@@ -20,6 +20,7 @@ struct SettingsView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(MessageCenter.self) private var messages
     @Environment(UpdateCenter.self) private var updates
+    @Environment(BoardNaming.self) private var naming
 
     @State private var streamingStatusText: String?
     @State private var isSharingLogs = false
@@ -129,6 +130,7 @@ struct SettingsView: View {
             ShareSheet(file: file)
         }
         .task { await loadStreamingStatus() }
+        .task(id: settings.host) { await naming.refresh() }
         .onAppear { Task { await updates.refresh() } }
     }
 
@@ -186,7 +188,7 @@ struct SettingsView: View {
                     .foregroundStyle(Brand.teal)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(settings.deviceName.nonEmpty ?? "Oceano")
+                Text(settings.boardTitle)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Brand.text)
                 if settings.baseURL != nil {

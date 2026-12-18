@@ -67,6 +67,8 @@ Scenarios, for checking a screen against what a board does:
                   /system/restore takes any body and answers 202 with the
                   status; /system/updates then reads phase "restoring" for
                   8 s, then last_restore "restored"; 503 as above.
+                  GET/PUT /system/name is the board's name; "Oceano Taken"
+                  answers 409, as a name another board has.
   MOCK_LOG=1      prints each request, with the seconds since start.
 """
 
@@ -75,6 +77,8 @@ START = time.time()
 import copy, json, os, struct, zlib, http.server, socketserver, re
 from urllib.parse import urlparse, parse_qs
 
+# The name the owner gave the board; "" for its default one.
+BOARD_NAME = ""
 EDITION_QUESTION_OPEN = os.environ.get("MOCK_EDITION_QUESTION") == "1"
 EDITION_NOTICE_STANDS = os.environ.get("MOCK_EDITION_NOTICE") == "1"
 # The record the owner said goes on next (groove-identity next_record), or None.
@@ -701,6 +705,18 @@ class H(http.server.BaseHTTPRequestHandler):
                     self.rfile.readline(); return out
                 out += self.rfile.read(size); self.rfile.readline()
         return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+    def _board_name(self):
+        """GET/PUT /system/name, the board's name; "Oceano Taken" is another board's."""
+        global BOARD_NAME
+        if urlparse(self.path).path != "/system/name" or self.command not in ("GET", "PUT"): return False
+        if self.command == "PUT":
+            name = self._body().get("name", "").strip()
+            if len(name.encode()) > 50:
+                self._json({"error": "This name is too long. Use at most 50 letters; accented ones count double."}, 422); return True
+            if name == "Oceano Taken":
+                self._json({"error": "Another Oceano on your network already has this name."}, 409); return True
+            BOARD_NAME = name
+        self._json({"name": BOARD_NAME or "Oceano mock", "default_name": "Oceano mock"}); return True
     def _backup(self):
         """The backup routes (groove-system docs/backup.md); False for any other path."""
         global LAST_BACKUP_AT, RESTORE_PENDING
@@ -734,6 +750,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if self._stylus(): return
         if self._logs(): return
         if self._backup(): return
+        if self._board_name(): return
         p=urlparse(self.path); path=p.path
         m=re.match(r"/catalog/artwork/tracks/(\d+)",path)
         if m:
@@ -876,6 +893,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if self._failing(): return
         if self._rig_proxied(): return
         if self._updates(): return
+        if self._board_name(): return
         if self._stylus(): return
         if self.path=="/rig/capture/input-level":
             to=self._body().get("input_level","fixed"); frm=CAPTURE["input_level"]

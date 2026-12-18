@@ -9,18 +9,27 @@ struct GrooveApp: App {
     @State private var nowPlaying = NowPlayingModel()
     @State private var messages = MessageCenter()
     @State private var updates = UpdateCenter()
+    @State private var naming = BoardNaming()
+
+    /// The unit tests run inside the app, on its settings: its screens would poll the board
+    /// a test stands in for, and their requests would be recorded as the test's. A UI test
+    /// drives the app from outside, and sees the screens.
+    private static let isHostingUnitTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(settings)
-                .environment(attention)
-                .environment(appDelegate.navigation)
-                .environment(nowPlaying)
-                .environment(messages)
-                .environment(updates)
-                .tint(Brand.accent)
-                .preferredColorScheme(.dark)
+            if !Self.isHostingUnitTests {
+                RootView()
+                    .environment(settings)
+                    .environment(attention)
+                    .environment(appDelegate.navigation)
+                    .environment(nowPlaying)
+                    .environment(messages)
+                    .environment(updates)
+                    .environment(naming)
+                    .tint(Brand.accent)
+                    .preferredColorScheme(.dark)
+            }
         }
     }
 }

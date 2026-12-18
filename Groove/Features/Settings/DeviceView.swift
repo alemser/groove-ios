@@ -8,6 +8,7 @@ struct DeviceView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(MessageCenter.self) private var messages
     @Environment(UpdateCenter.self) private var updates
+    @Environment(BoardNaming.self) private var naming
 
     @State private var audioInputStatusText: String?
     @State private var showSwitchServer = false
@@ -16,14 +17,30 @@ struct DeviceView: View {
     @State private var isSendingPower = false
     @State private var powerStatus: String?
     @State private var backup = BackupModel()
+    @State private var isAskingName = false
+    @State private var nameText = ""
 
     var body: some View {
         Form {
             Section {
-                InfoRow(label: "Name", value: settings.deviceName.nonEmpty ?? "Oceano")
+                InfoRow(label: "Name", value: settings.boardTitle)
                 InfoRow(label: "Address", value: settings.baseURL != nil ? "\(settings.host):\(settings.port)" : "Not connected", mono: true)
                 if let version = updates.status?.installedLabel {
                     InfoRow(label: "Version", value: version)
+                }
+                if naming.current != nil {
+                    Button {
+                        nameText = naming.draft
+                        isAskingName = true
+                    } label: {
+                        Label(naming.isRenaming ? "Renaming…" : "Rename Oceano", systemImage: "pencil")
+                    }
+                    .disabled(naming.isRenaming)
+                }
+            } footer: {
+                if naming.current != nil {
+                    Text("The name AirPlay, Bluetooth and this app show.")
+                        .foregroundStyle(Brand.muted)
                 }
             }
 
@@ -87,9 +104,20 @@ struct DeviceView: View {
         }
         .scrollContentBackground(.hidden)
         .grooveScreenBackground()
-        .navigationTitle(settings.deviceName.nonEmpty ?? "Oceano")
+        .navigationTitle(settings.boardTitle)
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadAudioInputStatus() }
+        .task(id: settings.host) { await naming.refresh() }
+        .alert("Rename Oceano", isPresented: $isAskingName, presenting: naming.current) { current in
+            TextField(current.defaultName, text: $nameText)
+            Button("Save") {
+                let name = nameText
+                Task { await naming.rename(name) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { current in
+            Text("AirPlay and Bluetooth restart with the new name, so what they play stops. Leave empty for “\(current.defaultName)”.")
+        }
         .task {
             backup.configure(settings, messages: messages)
             await backup.load()

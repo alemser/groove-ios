@@ -236,7 +236,7 @@ final class BackupTests: XCTestCase {
         """
         {"preference":"ask_first","phase":"\(phase)","waiting_for":"","installed":{"release":"2026.11.5"},
          "available":null,"approved_release":"","ask_user":false,"last_check":null,"last_result":null,
-         "time_zone":"","last_restore":\(lastRestore ?? "null")}
+         "time_zone":"\(TimeZone.current.identifier)","last_restore":\(lastRestore ?? "null")}
         """
     }
 

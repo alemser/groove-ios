@@ -10,6 +10,7 @@ final class AppSettings {
     private static let portKey = "catalog.port"
     private static let schemeKey = "catalog.scheme"
     private static let deviceNameKey = "catalog.deviceName"
+    private static let boardNameKey = "catalog.boardName"
     private static let recognitionSetupPutOffKey = "recognitionSetupPutOff"
     private static let nowPlayingKeepScreenOnKey = "nowPlaying.keepScreenOn"
     private static let acknowledgedUpdateResultKey = "updates.acknowledgedResult"
@@ -25,12 +26,40 @@ final class AppSettings {
     var scheme: String {
         didSet { defaults.set(scheme, forKey: Self.schemeKey) }
     }
-    /// Friendly name from Bonjour discovery (e.g. "oceano"), shown on the
-    /// Settings device card instead of a raw IP. Empty when connected via
-    /// manual entry, where there's no discovered name to carry over.
+    /// The board's Bonjour service name (its host name, e.g. "oceano-8c72"),
+    /// which never changes: what the app knows the board by. Empty when
+    /// connected via manual entry, where there's no discovered name to carry over.
     var deviceName: String {
         didSet { defaults.set(deviceName, forKey: Self.deviceNameKey) }
     }
+    /// The name its owner gave the board (`GET /system/name`), as last read.
+    /// Empty until read, and on a board whose release has no names.
+    var boardName: String {
+        didSet { defaults.set(boardName, forKey: Self.boardNameKey) }
+    }
+
+    /// The app connects to a board that answered at `trial`'s address. `found` is how
+    /// discovery saw it, nil when the address was typed. Typing the address it is
+    /// already on keeps what is known of the board.
+    func moveTo(_ trial: AppSettings, found: DiscoveredCatalogHost?) {
+        scheme = trial.scheme
+        if !isAt(host: trial.host, port: trial.port) {
+            host = trial.host
+            port = trial.port
+            deviceName = ""
+            boardName = ""
+        }
+        if let found { deviceName = found.serviceName }
+        if let name = found?.boardName { boardName = name }
+    }
+
+    /// Whether that is the address the app is on: a host name reads the same in any case.
+    func isAt(host: String, port: Int) -> Bool {
+        host.caseInsensitiveCompare(self.host) == .orderedSame && port == self.port
+    }
+
+    /// What the app calls the connected board.
+    var boardTitle: String { boardName.nonEmpty ?? deviceName.nonEmpty ?? "Oceano" }
 
     /// "Not Now" on Home's setup card: stop asking for a recognition provider.
     var recognitionSetupPutOff: Bool {
@@ -84,6 +113,7 @@ final class AppSettings {
         port = storedPort == 0 ? 7073 : storedPort
         scheme = defaults.string(forKey: Self.schemeKey) ?? "http"
         deviceName = defaults.string(forKey: Self.deviceNameKey) ?? ""
+        boardName = defaults.string(forKey: Self.boardNameKey) ?? ""
         recognitionSetupPutOff = defaults.bool(forKey: Self.recognitionSetupPutOffKey)
         // On until turned off: a display that sleeps after a minute is no display.
         nowPlayingKeepScreenOn = defaults.object(forKey: Self.nowPlayingKeepScreenOnKey) as? Bool ?? true

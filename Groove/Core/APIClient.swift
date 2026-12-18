@@ -121,9 +121,10 @@ struct APIClient {
 
     /// Derived: groove-catalog answers within its write timeout, 30 s
     /// (`httpWriteTimeout` in `internal/api/server.go`; a job's provider search
-    /// is sized below it), plus 10 s for the LAN, so the phone never gives up
-    /// on a search the board is still finishing. Same value in Android.
-    static let providerSearchTimeout: TimeInterval = 40
+    /// and a rename of the board are sized below it), plus 10 s for the LAN, so
+    /// the phone never gives up on work the board is still finishing. Same
+    /// value in Android.
+    static let slowAnswerTimeout: TimeInterval = 40
 
     /// How every request body is encoded, test fixtures included.
     static let encoder: JSONEncoder = {
@@ -144,7 +145,7 @@ struct APIClient {
     }
 
     /// `timeout` is longer only for an endpoint that waits on the music
-    /// providers (`providerSearchTimeout`).
+    /// providers (`slowAnswerTimeout`).
     func postNoContent(_ path: String, timeout: TimeInterval = APIClient.requestTimeout) async throws {
         _ = try await sendRaw(path, method: "POST", body: Optional<Empty>.none, timeout: timeout)
     }
@@ -160,9 +161,14 @@ struct APIClient {
         try await send(path, method: "PATCH", body: body)
     }
 
+    /// `timeout` is longer only for a write that restarts something on the
+    /// board (`slowAnswerTimeout`).
     @discardableResult
-    func put<Body: Encodable, T: Decodable>(_ path: String, query: [URLQueryItem] = [], body: Body, as type: T.Type = T.self) async throws -> T {
-        try await send(path, method: "PUT", query: query, body: body)
+    func put<Body: Encodable, T: Decodable>(
+        _ path: String, query: [URLQueryItem] = [], body: Body,
+        timeout: TimeInterval = APIClient.requestTimeout, as type: T.Type = T.self
+    ) async throws -> T {
+        try await send(path, method: "PUT", query: query, body: body, timeout: timeout)
     }
 
     func delete(_ path: String, query: [URLQueryItem] = []) async throws {
@@ -291,9 +297,10 @@ struct APIClient {
         _ path: String,
         method: String,
         query: [URLQueryItem] = [],
-        body: Body?
+        body: Body?,
+        timeout: TimeInterval = APIClient.requestTimeout
     ) async throws -> T {
-        let data = try await sendRaw(path, method: method, query: query, body: body)
+        let data = try await sendRaw(path, method: method, query: query, body: body, timeout: timeout)
         if T.self == EmptyResponse.self {
             return EmptyResponse() as! T
         }
