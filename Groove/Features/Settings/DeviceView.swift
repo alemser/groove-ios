@@ -18,6 +18,8 @@ struct DeviceView: View {
     @State private var powerStatus: String?
     @State private var backup = BackupModel()
     @State private var isAskingName = false
+    /// What the open name field names.
+    @State private var nameTarget = NameTarget.board
     @State private var nameText = ""
 
     var body: some View {
@@ -30,16 +32,36 @@ struct DeviceView: View {
                 }
                 if naming.current != nil {
                     Button {
-                        nameText = naming.draft
-                        isAskingName = true
+                        askName(.board)
                     } label: {
-                        Label(naming.isRenaming ? "Renaming…" : "Rename Oceano", systemImage: "pencil")
+                        Label(naming.renaming == .board ? "Renaming…" : NameTarget.board.title, systemImage: "pencil")
                     }
-                    .disabled(naming.isRenaming)
+                    .disabled(naming.renaming != nil)
                 }
             } footer: {
                 if naming.current != nil {
-                    Text("The name AirPlay, Bluetooth and this app show.")
+                    Text("The name this app shows, and AirPlay and Bluetooth too unless they have their own.")
+                        .foregroundStyle(Brand.muted)
+                }
+            }
+
+            if let current = naming.current, !naming.receivers.isEmpty {
+                Section {
+                    ForEach(naming.receivers, id: \.self) { receiver in
+                        let target = NameTarget.receiver(receiver)
+                        Button {
+                            askName(target)
+                        } label: {
+                            LabeledContent {
+                                Text(naming.renaming == target ? "Renaming…" : current.receiver(receiver)?.name ?? "")
+                            } label: {
+                                Text(target.title).foregroundStyle(Brand.text)
+                            }
+                        }
+                        .disabled(naming.renaming != nil)
+                    }
+                } footer: {
+                    Text("What phones list them under. Each follows your Oceano's name until you give it its own.")
                         .foregroundStyle(Brand.muted)
                 }
             }
@@ -107,16 +129,19 @@ struct DeviceView: View {
         .navigationTitle(settings.boardTitle)
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadAudioInputStatus() }
-        .task(id: settings.host) { await naming.refresh() }
-        .alert("Rename Oceano", isPresented: $isAskingName, presenting: naming.current) { current in
-            TextField(current.defaultName, text: $nameText)
+        .task(id: settings.host) {
+            await naming.refresh()
+            await naming.refreshReceivers()
+        }
+        .alert(nameTarget.title, isPresented: $isAskingName, presenting: naming.current) { current in
+            TextField(current.fallback(nameTarget), text: $nameText)
             Button("Save") {
-                let name = nameText
-                Task { await naming.rename(name) }
+                let (target, name) = (nameTarget, nameText)
+                Task { await naming.rename(target, to: name) }
             }
             Button("Cancel", role: .cancel) {}
         } message: { current in
-            Text("AirPlay and Bluetooth restart with the new name, so what they play stops. Leave empty for “\(current.defaultName)”.")
+            Text("\(nameTarget.restartNotice) Leave empty for “\(current.fallback(nameTarget))”.")
         }
         .task {
             backup.configure(settings, messages: messages)
@@ -157,6 +182,12 @@ struct DeviceView: View {
             // which lets it take a new one.
             WifiSetupView(homeHost: settings.host)
         }
+    }
+
+    private func askName(_ target: NameTarget) {
+        nameTarget = target
+        nameText = naming.draft(target)
+        isAskingName = true
     }
 
     /// On a variable line out the band is the headline — a persistently low
@@ -208,6 +239,23 @@ struct SoftwareUpdateView: View {
             .navigationTitle("Software Update")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear { Task { await updates.refresh() } }
+    }
+}
+
+/// The copy each name needs. Android has the same.
+private extension NameTarget {
+    var title: String {
+        switch self {
+        case .board: "Rename Oceano"
+        case let .receiver(receiver): "\(receiver.title) Name"
+        }
+    }
+
+    var restartNotice: String {
+        switch self {
+        case .board: "AirPlay and Bluetooth restart with the new name, unless they have their own, so what they play stops."
+        case let .receiver(receiver): "\(receiver.title) restarts with the new name, so what it plays stops."
+        }
     }
 }
 

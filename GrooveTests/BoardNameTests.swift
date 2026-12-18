@@ -34,7 +34,7 @@ final class BoardNameTests: XCTestCase {
         try await withBoard { settings, naming, _ in
             await naming.refresh()
             XCTAssertEqual(StubProtocol.lastPath, "/system/name")
-            XCTAssertEqual(naming.current?.chosen, "Oceano Sala")
+            XCTAssertEqual(naming.current?.chosen(.board), "Oceano Sala")
             XCTAssertEqual(settings.boardTitle, "Oceano Sala")
             XCTAssertEqual(settings.deviceName, "oceano-8c72", "a rename must not change what the board is known by")
         }
@@ -43,23 +43,82 @@ final class BoardNameTests: XCTestCase {
     func testAnEmptyNameGoesBackToTheDefault() async throws {
         answer(200, #"{"name":"Oceano 8c72","default_name":"Oceano 8c72"}"#)
         try await withBoard(called: "Oceano Sala") { settings, naming, _ in
-            await naming.rename("")
+            await naming.rename(.board, to: "")
             XCTAssertEqual(StubProtocol.lastMethod, "PUT")
             XCTAssertEqual(StubProtocol.lastBody.map { String(decoding: $0, as: UTF8.self) }, #"{"name":""}"#)
-            XCTAssertEqual(naming.draft, "")
+            XCTAssertEqual(naming.draft(.board), "")
             XCTAssertEqual(settings.boardTitle, "Oceano 8c72")
+        }
+    }
+
+    private let ownAirPlay = #"{"name":"Oceano Sala","default_name":"Oceano 8c72","receivers":{"airplay":{"name":"AirPlay Sala","own":true},"bluetooth":{"name":"Oceano Sala","own":false}}}"#
+
+    func testAReceiverGetsItsOwnName() async throws {
+        answer(200, ownAirPlay)
+        try await withBoard { settings, naming, _ in
+            await naming.rename(.receiver(.airplay), to: "AirPlay Sala")
+            XCTAssertEqual(StubProtocol.lastMethod, "PUT")
+            XCTAssertEqual(StubProtocol.lastPath, "/system/name/airplay")
+            XCTAssertEqual(StubProtocol.lastBody.map { String(decoding: $0, as: UTF8.self) }, #"{"name":"AirPlay Sala"}"#)
+            XCTAssertEqual(naming.draft(.receiver(.airplay)), "AirPlay Sala")
+            XCTAssertEqual(naming.draft(.receiver(.bluetooth)), "", "a receiver that follows the board has no name to edit")
+            XCTAssertEqual(naming.current?.fallback(.receiver(.bluetooth)), "Oceano Sala")
+            XCTAssertEqual(settings.boardTitle, "Oceano Sala")
+        }
+    }
+
+    func testARefusedReceiverNameStaysInItsOwnField() async throws {
+        answer(200, ownAirPlay)
+        try await withBoard { _, naming, _ in
+            await naming.refresh()
+            answer(409, #"{"error":"Another Oceano on your network already has this name."}"#)
+            await naming.rename(.receiver(.bluetooth), to: "Som")
+            XCTAssertEqual(naming.draft(.receiver(.bluetooth)), "Som")
+            XCTAssertEqual(naming.draft(.receiver(.airplay)), "AirPlay Sala")
+            XCTAssertEqual(naming.draft(.board), "Oceano Sala")
+        }
+    }
+
+    /// Retry names what failed, not the board.
+    func testRetrySendsAReceiversNameToThatReceiver() async throws {
+        answer(502, #"{"error":"no answer"}"#)
+        try await withBoard { _, naming, messages in
+            await naming.rename(.receiver(.bluetooth), to: "Som")
+            answer(200, ownAirPlay)
+            try await XCTUnwrap(messages.current?.action).run()
+            XCTAssertEqual(StubProtocol.lastPath, "/system/name/bluetooth")
+        }
+    }
+
+    /// Only a receiver that is on, on a board that names receivers, has a field.
+    func testTheReceiversThatCanBeNamed() async throws {
+        let extras = #"{"available":true,"extras":[{"name":"airplay","installed":true,"enabled":true},{"name":"bluetooth","installed":true,"enabled":false}]}"#
+        try await withBoard { settings, naming, _ in
+            answer(200, extras)
+            await naming.refreshReceivers()
+            XCTAssertEqual(naming.receivers, [], "the names are not read yet")
+            answer(200, ownAirPlay)
+            await naming.refresh()
+            XCTAssertEqual(naming.receivers, [.airplay])
+            answer(200, sala)
+            await naming.refresh()
+            XCTAssertEqual(naming.receivers, [], "this board's receivers can't be named")
+            answer(200, ownAirPlay)
+            await naming.refresh()
+            settings.host = StubProtocol.otherHost
+            XCTAssertEqual(naming.receivers, [])
         }
     }
 
     func testARefusedNameSaysWhyAndKeepsTheOldOne() async throws {
         answer(409, #"{"error":"Another Oceano on your network already has this name."}"#)
         try await withBoard(called: "Oceano Sala") { settings, naming, messages in
-            await naming.rename("Oceano Quarto")
+            await naming.rename(.board, to: "Oceano Quarto")
             XCTAssertEqual(messages.current?.text, "Another Oceano on your network already has this name.")
             XCTAssertNil(messages.current?.action, "the same name would be refused again")
-            XCTAssertEqual(naming.draft, "Oceano Quarto", "the field lost what was typed")
+            XCTAssertEqual(naming.draft(.board), "Oceano Quarto", "the field lost what was typed")
             XCTAssertEqual(settings.boardTitle, "Oceano Sala")
-            XCTAssertFalse(naming.isRenaming)
+            XCTAssertNil(naming.renaming)
         }
     }
 
@@ -69,13 +128,13 @@ final class BoardNameTests: XCTestCase {
         try await withBoard { settings, naming, _ in
             StubProtocol.beforeAnswer = {
                 DispatchQueue.main.sync {
-                    XCTAssertTrue(naming.isRenaming)
+                    XCTAssertEqual(naming.renaming, .board)
                     settings.host = StubProtocol.otherHost
                     settings.boardName = "Oceano Quarto"
-                    XCTAssertFalse(naming.isRenaming, "the new board reads as being renamed")
+                    XCTAssertNil(naming.renaming, "the new board reads as being renamed")
                 }
             }
-            await naming.rename("Oceano Sala")
+            await naming.rename(.board, to: "Oceano Sala")
             XCTAssertEqual(settings.boardTitle, "Oceano Quarto")
             XCTAssertNil(naming.current)
         }
@@ -84,10 +143,10 @@ final class BoardNameTests: XCTestCase {
     func testTheFieldOpensOnTheLastNameThatWasNotSaved() async throws {
         try await withBoard { _, naming, _ in
             answer(409, #"{"error":"Another Oceano on your network already has this name."}"#)
-            await naming.rename("Oceano Quarto")
+            await naming.rename(.board, to: "Oceano Quarto")
             answer(503, #"{"error":"Oceano is still changing its name. Try again in a minute."}"#)
-            await naming.rename("Oceano Sala")
-            XCTAssertEqual(naming.draft, "Oceano Sala")
+            await naming.rename(.board, to: "Oceano Sala")
+            XCTAssertEqual(naming.draft(.board), "Oceano Sala")
         }
     }
 
@@ -95,13 +154,13 @@ final class BoardNameTests: XCTestCase {
     func testRetrySendsTheLastNameTyped() async throws {
         answer(502, #"{"error":"no answer"}"#)
         try await withBoard { _, naming, messages in
-            await naming.rename("Oceano Quarto")
-            await naming.rename("Oceano Sala")
+            await naming.rename(.board, to: "Oceano Quarto")
+            await naming.rename(.board, to: "Oceano Sala")
             let sent = StubProtocol.requestCount
             let retry = try XCTUnwrap(messages.current?.action)
             await retry.run()
             XCTAssertEqual(StubProtocol.requestCount, sent + 1)
-            XCTAssertEqual(naming.draft, "Oceano Sala", "Retry sent the name typed before")
+            XCTAssertEqual(naming.draft(.board), "Oceano Sala", "Retry sent the name typed before")
         }
     }
 
@@ -109,24 +168,24 @@ final class BoardNameTests: XCTestCase {
     func testARenameOfAnotherBoardLeavesWhatWasTypedForThisOne() async throws {
         try await withBoard { settings, naming, _ in
             answer(409, #"{"error":"Another Oceano on your network already has this name."}"#)
-            await naming.rename("Oceano Sala")
+            await naming.rename(.board, to: "Oceano Sala")
             settings.host = StubProtocol.otherHost
             answer(200, sala)
-            await naming.rename("Oceano Quarto")
+            await naming.rename(.board, to: "Oceano Quarto")
             settings.host = StubProtocol.host
-            XCTAssertEqual(naming.draft, "Oceano Sala")
+            XCTAssertEqual(naming.draft(.board), "Oceano Sala")
         }
     }
 
     func testRetryOfAFailureBeforeDoesNothingBesideOrAfterANewerRename() async throws {
         answer(502, #"{"error":"no answer"}"#)
         try await withBoard { settings, naming, messages in
-            await naming.rename("Oceano Quarto")
+            await naming.rename(.board, to: "Oceano Quarto")
             let retry = try XCTUnwrap(messages.current?.action)
             answer(200, sala)
             let sent = StubProtocol.requestCount
-            let newer = Task { await naming.rename("Oceano Sala") }
-            while !naming.isRenaming { await Task.yield() }
+            let newer = Task { await naming.rename(.board, to: "Oceano Sala") }
+            while naming.renaming == nil { await Task.yield() }
             await retry.run()
             await newer.value
             await retry.run()
@@ -138,7 +197,7 @@ final class BoardNameTests: XCTestCase {
     func testRetryDoesNotRenameAnotherBoard() async throws {
         answer(502, #"{"error":"no answer"}"#)
         try await withBoard { settings, naming, messages in
-            await naming.rename("Oceano Sala")
+            await naming.rename(.board, to: "Oceano Sala")
             let sent = StubProtocol.requestCount
             settings.host = StubProtocol.otherHost
             let retry = try XCTUnwrap(messages.current?.action)
