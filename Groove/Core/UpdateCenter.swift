@@ -146,9 +146,9 @@ final class UpdateCenter {
         switch notice {
         case .question:
             questionDeferred = true
-        case let .available(release, _, _):
+        case let .available(available):
             // Held closed while the answer travels, so the sheet doesn't present again in between.
-            remindingRelease = release
+            remindingRelease = available.release
             Task {
                 await remind(.tomorrow)
                 remindingRelease = nil
