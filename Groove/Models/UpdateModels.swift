@@ -123,7 +123,7 @@ struct UpdateStatus: Decodable, Equatable {
         var id: String { release }
         var label: String { releaseLabel(release, name: name) }
         /// The "What's new" sheet's title.
-        var notesTitle: String { "What's new in \(label)" }
+        var notesTitle: String { whatsNewIn(label) }
     }
 
     struct UpdateCheck: Decodable, Equatable {
@@ -242,8 +242,7 @@ struct UpdateNoticeMemory: Equatable {
 enum UpdateNotice: Equatable, Identifiable {
     /// Nobody answered "automatic or ask first" yet.
     case question
-    /// `release` is the number the board is answered with (approval, reminder).
-    case available(release: String, notes: String, security: Bool)
+    case available(UpdateStatus.AvailableRelease)
     /// `label`: what the owner sees the release called (`UpdateResult.label`).
     case installed(label: String, notes: String)
     /// `backOn`: the label of the release the board runs again (`installed.label`).
@@ -254,7 +253,7 @@ enum UpdateNotice: Equatable, Identifiable {
     var id: String {
         switch self {
         case .question: "question"
-        case let .available(release, _, _): "available-" + release
+        case let .available(available): "available-" + available.release
         case let .installed(label, _): "installed-" + label
         case let .failed(label, _): "failed-" + label
         case let .restore(result): "restore-" + result.key
@@ -264,18 +263,18 @@ enum UpdateNotice: Equatable, Identifiable {
     var title: String {
         switch self {
         case .question: "Oceano updates"
-        case .available: "Update available"
+        case let .available(available): available.notesTitle
         case let .installed(label, _): updatedTo(label)
         case .failed: "Update didn't work"
         case let .restore(result): result.outcome == .restored ? "Backup restored" : "Restore didn't work"
         }
     }
 
-    /// The text under the title: the release's notes, or what went wrong.
+    /// The text under the title of a notice that is only a message; `""` for the
+    /// question and for a release, whose notes `ReleaseHighlights` lays out.
     var message: String {
         switch self {
-        case .question: ""
-        case let .available(_, notes, _), let .installed(_, notes): notes
+        case .question, .available, .installed: ""
         case let .failed(label, backOn): didNotWork(label, backOn: backOn)
         case let .restore(result):
             result.outcome == .restored
@@ -310,7 +309,7 @@ enum UpdateNotice: Equatable, Identifiable {
             }
         }
         if status.askUser, let available = status.available, available.release != remindingRelease {
-            return .available(release: available.release, notes: available.notes, security: available.security)
+            return .available(available)
         }
         return nil
     }
@@ -337,6 +336,9 @@ struct TimeZoneSend: Hashable {
 /// What the owner sees a release called: its name from the tag it was built at
 /// (1.0), or its number for a release without one.
 func releaseLabel(_ release: String, name: String?) -> String { name?.nonEmpty ?? release }
+
+/// The title of a release's notes, wherever the app shows all of them.
+func whatsNewIn(_ release: String) -> String { "What's new in \(release)" }
 
 /// "Updated to <release>": Settings' status line and the one-time notice say the same.
 private func updatedTo(_ release: String) -> String { "Updated to \(release)" }

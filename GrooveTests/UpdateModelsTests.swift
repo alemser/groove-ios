@@ -83,7 +83,7 @@ final class UpdateModelsTests: XCTestCase {
         XCTAssertEqual(s.available?.notesTitle, "What's new in 1.1")
         XCTAssertEqual(
             UpdateNotice.next(for: s, seen: UpdateNoticeMemory(acknowledgedResult: s.lastResult?.key), questionDeferred: false),
-            .available(release: "2026.12.2", notes: "Fixes the screen staying dim after Bluetooth pauses.", security: false)
+            .available(try XCTUnwrap(s.available))
         )
         XCTAssertEqual(UpdateNotice.next(for: s, seen: nothingSeen, questionDeferred: false)?.title, "Updated to 1.0")
 
@@ -354,7 +354,7 @@ final class UpdateModelsTests: XCTestCase {
     func testOffersAReleaseWhileTheBoardAsksAboutIt() throws {
         XCTAssertEqual(
             UpdateNotice.next(for: try offered(askUser: true), seen: nothingSeen, questionDeferred: false),
-            .available(release: "2026.12.2", notes: "Fixes the dim screen.", security: true)
+            .available(available)
         )
     }
 

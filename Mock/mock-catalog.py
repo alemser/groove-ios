@@ -54,7 +54,8 @@ Scenarios, for checking a screen against what a board does:
   UPDATES=unset   board updates (/system/updates, groove-updater's status as
       groove-catalog forwards it): nobody answered "automatic or ask first"
       yet, so the apps ask. Other values: available (ask first, a release with
-      a security fix waits for approval), installed (automatic, a release just
+      a security fix waits for approval), plain_notes (the same without the
+      security fix, its notes written before the release notes format), installed (automatic, a release just
       installed), rolled_back (the last install was rolled back), off (the
       updater is off: 503). Unset: ask first and
       up to date. The preference, approval, reminder and check change the
@@ -508,6 +509,25 @@ ASSOC_AFTER = float(os.environ.get("ASSOC_AFTER", "0"))
 FAIL_PREFIXES = [p for p in os.environ.get("FAIL_PREFIX", "").split(",") if p]
 
 UPDATES = os.environ.get("UPDATES", "")
+# groove-updater docs/contracts.md, "Release notes"; the second summary is as long as they go.
+RELEASE_NOTES = """New
+- Play Next: Tell Oceano which record goes on next.
+  Start from its release page, or swipe in All Releases. The screen shows the
+  record from the first sound. Oceano waits 5 minutes for it.
+- Follow Skipped Tracks: It keeps up when you lift the needle and drop it on another track of the side.
+
+Improved
+- Search: Type the artist and album however you like.
+  It answers within a few seconds, even when a music database is slow.
+- Cover art: Sharper covers from Bluetooth.
+
+Fixed
+- Bluetooth: Notification sounds no longer wake the amplifier."""
+PLAIN_NOTES = """Oceano 1.1
+
+- Improved recognition of skipped tracks and of the next record
+- Improved Bluetooth playback and cover art
+- Bug fixes"""
 
 def update_status_initial():
     s = {"preference": "ask_first", "time_zone": "", "phase": "idle",
@@ -517,14 +537,14 @@ def update_status_initial():
          "last_restore": None}
     if UPDATES == "unset":
         s.update(preference="unset", last_check=None)
-    if UPDATES == "available":
-        s["available"] = {"release": "2026.12.2", "published_at": "2026-12-14T10:00:00Z",
-            "notes": "Fixes the screen staying dim after Bluetooth pauses.", "security": True,
+    if UPDATES in ("available", "plain_notes"):
+        s["available"] = {"release": "2026.12.2", "name": "1.1", "published_at": "2026-12-14T10:00:00Z",
+            "notes": RELEASE_NOTES if UPDATES == "available" else PLAIN_NOTES, "security": UPDATES == "available",
             "components": ["groove-display"]}
     if UPDATES == "installed":
         s["preference"] = "automatic"
-        s["last_result"] = {"release": "2026.12.1", "outcome": "installed", "at": "2026-12-15T02:14:00Z",
-            "notes": "Fixes the screen staying dim after Bluetooth pauses.", "error": ""}
+        s["last_result"] = {"release": "2026.12.1", "name": "1.1", "outcome": "installed", "at": "2026-12-15T02:14:00Z",
+            "notes": RELEASE_NOTES, "error": ""}
     if UPDATES == "rolled_back":
         s["last_result"] = {"release": "2026.12.2", "outcome": "rolled_back", "at": "2026-12-15T02:14:00Z",
             "notes": "", "error": "groove-display did not come up"}
