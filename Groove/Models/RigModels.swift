@@ -845,6 +845,8 @@ struct StreamingExtrasResponse: Decodable {
     /// False where the board can't switch extras at all.
     var available: Bool
     var extras: [StreamingExtra]
+
+    var switchedOn: [StreamingExtraName] { extras.filter(\.enabled).map(\.name) }
 }
 
 struct SetStreamingExtraRequest: Encodable {

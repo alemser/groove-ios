@@ -1,18 +1,25 @@
 import Foundation
 import Observation
 
-/// The connected board's name, app-wide: read and changed here, and kept in
-/// `AppSettings` for every screen that shows it. The board owns the name.
-/// What was read, not saved or is being changed belongs to one board
+/// The names of the connected board and its receivers, app-wide: read and changed
+/// here, and the board's kept in `AppSettings` for every screen that shows it. The
+/// board owns them. What was read, not saved or is being changed belongs to one board
 /// (`AppSettings.host`): after the app moves to another, none of it counts.
 @MainActor
 @Observable
 final class BoardNaming {
+    /// One name of one board (`AppSettings.host`).
+    private struct Place: Hashable {
+        var host: String
+        var target: NameTarget
+    }
+
     private var answer: (host: String, name: BoardName)?
-    /// Per board (`AppSettings.host`), the last name it didn't take: the field opens on it,
-    /// so it isn't typed again.
-    private var unsaved: [String: String] = [:]
-    private var renamingHost: String?
+    private var switchedOn: (host: String, receivers: [StreamingExtraName])?
+    /// The last name each place didn't take: the field opens on it, so it isn't typed again.
+    private var unsaved: [Place: String] = [:]
+    /// The board takes one name at a time.
+    private var renamingPlace: Place?
 
     private var settings: AppSettings?
     private var messages: MessageCenter?
@@ -29,12 +36,21 @@ final class BoardNaming {
     /// Nil until the connected board answers, and on a board whose release has no names.
     var current: BoardName? { answer?.host == settings?.host ? answer?.name : nil }
 
-    /// What the rename field starts with.
-    var draft: String { settings.flatMap { unsaved[$0.host] } ?? current?.chosen ?? "" }
+    /// The receivers that can be named: the ones switched on, once the board's names are read.
+    var receivers: [StreamingExtraName] {
+        guard current != nil, let switchedOn, switchedOn.host == settings?.host else { return [] }
+        return switchedOn.receivers
+    }
 
-    var isRenaming: Bool { renamingHost != nil && renamingHost == settings?.host }
+    /// What the name field starts with.
+    func draft(_ target: NameTarget) -> String {
+        settings.flatMap { unsaved[Place(host: $0.host, target: target)] } ?? current?.chosen(target) ?? ""
+    }
 
-    /// When the board doesn't answer, the last name read stays.
+    /// Nil while the connected board takes no name.
+    var renaming: NameTarget? { renamingPlace?.host == settings?.host ? renamingPlace?.target : nil }
+
+    /// When the board doesn't answer, the last names read stay.
     func refresh() async {
         guard let settings, settings.isConfigured else { return }
         let host = settings.host
@@ -42,33 +58,42 @@ final class BoardNaming {
         keep(name, from: host)
     }
 
-    /// "" goes back to the default name.
-    func rename(_ name: String) async {
+    /// Which receivers are switched on; when the board doesn't answer, the last read stays.
+    func refreshReceivers() async {
+        guard let settings, settings.isConfigured else { return }
+        let host = settings.host
+        guard let extras = try? await CatalogService(settings: settings).streamingExtras(),
+              settings.host == host else { return }
+        switchedOn = (host, extras.switchedOn)
+    }
+
+    /// "" goes back to the name an empty field stands for (`BoardName.fallback`).
+    func rename(_ target: NameTarget, to name: String) async {
         guard let settings else { return }
-        await rename(name, on: settings.host)
+        await rename(Place(host: settings.host, target: target), to: name)
     }
 
     /// Sends the last name not saved: the message offering this stays up through later
     /// renames, so the name it was made for may be replaced, on its way or saved.
-    private func retryRename(on host: String) async {
-        guard renamingHost != host, let name = unsaved[host] else { return }
-        await rename(name, on: host)
+    private func retryRename(_ place: Place) async {
+        guard renamingPlace?.host != place.host, let name = unsaved[place] else { return }
+        await rename(place, to: name)
     }
 
-    private func rename(_ name: String, on host: String) async {
+    private func rename(_ place: Place, to name: String) async {
         // Retry after the app moved to another board must not rename that one.
-        guard let settings, settings.host == host else { return }
-        renamingHost = host
-        defer { if renamingHost == host { renamingHost = nil } }
+        guard let settings, settings.host == place.host else { return }
+        renamingPlace = place
+        defer { if renamingPlace == place { renamingPlace = nil } }
         do {
-            keep(try await CatalogService(settings: settings).renameBoard(name), from: host)
-            unsaved[host] = nil
+            keep(try await CatalogService(settings: settings).rename(place.target, to: name), from: place.host)
+            unsaved[place] = nil
         } catch {
-            unsaved[host] = name
+            unsaved[place] = name
             if case let .http(status, _)? = error as? APIError, Self.refusedStatuses.contains(status) {
-                messages?.error(error) // The same name would be refused again: no Retry.
+                messages?.error(error, subject: place.target.receiverTitle) // The same name would be refused again: no Retry.
             } else {
-                messages?.error(error, retry: { [weak self] in await self?.retryRename(on: host) })
+                messages?.error(error, subject: place.target.receiverTitle, retry: { [weak self] in await self?.retryRename(place) })
             }
         }
     }

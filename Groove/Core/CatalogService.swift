@@ -44,11 +44,16 @@ struct CatalogService {
         try await api.get("/system/name")
     }
 
-    /// Renames the board, and AirPlay and Bluetooth with it; "" goes back to its
-    /// default name. Answers once the receivers restarted.
-    func renameBoard(_ name: String) async throws -> BoardName {
+    /// Renames the board, and the receivers without a name of their own with it, or one
+    /// receiver. "" goes back to the board's default name, or the receiver to the board's.
+    /// Answers once the receivers have the name.
+    func rename(_ target: NameTarget, to name: String) async throws -> BoardName {
         struct Body: Encodable { var name: String }
-        return try await api.put("/system/name", body: Body(name: name), timeout: APIClient.slowAnswerTimeout)
+        let path = switch target {
+        case .board: "/system/name"
+        case let .receiver(receiver): "/system/name/\(receiver.rawValue)"
+        }
+        return try await api.put(path, body: Body(name: name), timeout: APIClient.slowAnswerTimeout)
     }
 
     // MARK: Board updates
