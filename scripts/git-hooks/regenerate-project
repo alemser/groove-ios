@@ -1,0 +1,18 @@
+#!/bin/sh
+# Regenerates Groove.xcodeproj, which is not committed, after git changes the
+# source tree: a project that still lists a moved or deleted file fails the
+# build with "Build input file cannot be found". `make hooks` installs this as
+# post-checkout, post-merge and post-rewrite. It never fails the git command.
+
+# post-checkout passes <old> <new> <flag>; flag 0 restores files, not a branch.
+if [ "$(basename "$0")" = post-checkout ] && [ "$3" = 0 ]; then
+	exit 0
+fi
+
+# A git run by a GUI (Xcode) does not have Homebrew in its PATH.
+PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+if ! output=$(xcodegen generate 2>&1); then
+	echo "$output" >&2
+	echo "$(basename "$0"): Groove.xcodeproj was not regenerated; run 'xcodegen generate'." >&2
+fi
+exit 0

@@ -84,10 +84,12 @@ the wire contract lives in one place. Views depend on small `@MainActor`
 
 The Xcode project is generated from `project.yml` with
 [XcodeGen](https://github.com/yonaskolb/XcodeGen); `Groove.xcodeproj` is not committed, so
-generate it after a clone and after any change to `project.yml`:
+generate it after a clone and after changing `project.yml` or adding, moving or deleting a source
+file. `make hooks` installs git hooks that do it after every branch switch, merge, pull and rebase:
 
 ```bash
 brew install xcodegen        # if you don't have it
+make hooks                   # once per clone
 xcodegen generate            # regenerate Groove.xcodeproj from project.yml
 open Groove.xcodeproj         # build & run on a simulator or device
 ```
