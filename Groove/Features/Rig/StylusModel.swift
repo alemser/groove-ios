@@ -15,8 +15,8 @@ final class StylusModel {
     /// Which turntable the vinyl played on. Nil on a board that can't name
     /// turntables (a release behind), which would ignore one sent to it.
     var listenings: [StylusListening]?
-    /// The hi-fi's equipment, for its turntables; empty while unread.
-    var equipment: [RigEquipmentItem] = []
+    /// The hi-fi's equipment, for its turntables; nil while unread.
+    var equipment: [RigEquipmentItem]?
     var catalog: [StylusCatalogItem] = []
     /// The model list didn't load, and none was loaded before.
     var catalogFailed = false
@@ -29,7 +29,7 @@ final class StylusModel {
 
     /// The turntables a stylus can be on, and which stylus is on each.
     var turntables: StylusTurntables {
-        StylusTurntables(equipment: listenings == nil ? [] : equipment,
+        StylusTurntables(equipment: listenings == nil ? nil : equipment,
                          mounted: inventory?.allMounted ?? [mounted].compactMap { $0 })
     }
 

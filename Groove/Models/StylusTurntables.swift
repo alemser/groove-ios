@@ -30,24 +30,27 @@ enum TurntableCard: Identifiable {
 struct StylusTurntables {
     let all: [StylusTurntable]
     private let mounted: [StylusEntry]
+    /// What a turntable that isn't in the equipment is called.
+    private let unlisted: String
 
+    /// `equipment`: nil while the hi-fi hasn't said what it has.
     /// `mounted`: every stylus on a turntable.
-    init(equipment: [RigEquipmentItem], mounted: [StylusEntry]) {
+    init(equipment: [RigEquipmentItem]?, mounted: [StylusEntry]) {
         self.mounted = mounted
-        var list = equipment.filter(\.isTurntable)
+        let unlisted = equipment == nil ? "turntable" : "turntable you removed"
+        self.unlisted = unlisted
+        var list = (equipment ?? []).filter(\.isTurntable)
             .map { StylusTurntable(id: $0.id, label: $0.label, unwired: ($0.inputIds ?? []).isEmpty) }
-        // One a stylus is still on after it left the equipment.
+        // One a stylus is on that the equipment doesn't list.
         for id in mounted.compactMap(\.turntableId) where !list.contains(where: { $0.id == id }) {
-            list.append(StylusTurntable(id: id, label: Self.removed))
+            list.append(StylusTurntable(id: id, label: unlisted))
         }
         all = list
     }
 
-    static let removed = "turntable you removed"
-
     var several: Bool { all.count > 1 }
 
-    func label(_ id: String) -> String { all.first { $0.id == id }?.label ?? Self.removed }
+    func label(_ id: String) -> String { all.first { $0.id == id }?.label ?? unlisted }
 
     /// Names a turntable in a sentence: by its name only when there are several.
     func place(_ id: String?) -> StylusPlace {

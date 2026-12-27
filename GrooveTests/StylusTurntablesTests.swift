@@ -64,6 +64,15 @@ final class StylusTurntablesTests: XCTestCase {
         XCTAssertEqual(tables.stylus(on: "old")?.id, 1)
     }
 
+    /// With the hi-fi not answering, no turntable reads as one the owner removed.
+    func testTurntablesWhileTheHiFiDoesNotAnswer() throws {
+        let tables = StylusTurntables(equipment: nil, mounted: [try mounted(1, "2M Bronze", on: "rega")])
+        XCTAssertEqual(tables.heading("rega"), "On the turntable")
+        XCTAssertEqual(tables.place("rega"), StylusPlace(turntableId: "rega"))
+        XCTAssertEqual(tables.cards.map(\.id), ["stylus-1"])
+        XCTAssertEqual(tables.label("sl3"), "turntable")
+    }
+
     /// Moving a stylus from one turntable to another names what happens on both.
     func testPuttingOnNamesTheTurntables() throws {
         let bronze = try mounted(1, "2M Bronze", on: "rega"), p24 = try mounted(2, "P24", on: "sl3")
