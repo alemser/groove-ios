@@ -276,6 +276,8 @@ final class StylusModelsTests: XCTestCase {
         XCTAssertEqual(state.mountedEntry?.profile.lifecycle, .mounted)
         XCTAssertNil(state.mountedEntry?.profile.retiredAt)
         XCTAssertEqual(state.mountedEntry?.mountedSince, "2026-05-01T10:00:00Z", "on since it was installed")
+        let entry = try XCTUnwrap(state.mountedEntry)
+        XCTAssertEqual(StylusTurntables(equipment: [], mounted: [entry]).cards.map(\.id), ["stylus-1"], "its card, not an empty one")
     }
 
     /// `active` false with no profile: none on the turntable, nothing to show as mounted.
@@ -398,6 +400,99 @@ final class StylusModelsTests: XCTestCase {
             XCTAssertEqual(body["model"] as? String, "VM540ML")
             XCTAssertEqual(messages.current?.text, "The VM540ML is on. The 2M Blue was put away with its 120.4 h.")
             XCTAssertEqual(messages.current?.action?.title, "Undo")
+        }
+    }
+
+    // MARK: Turntables
+
+    private let heardJSON = """
+    {"items": [{"from": "2026-12-20T20:00:00.5Z", "to": "2026-12-20T21:00:00Z", "vinyl_hours": 0.9, "placement": "undecided"}]}
+    """
+
+    /// Loaded against a hi-fi with two turntables; `listenings` false is a
+    /// board that can't name them.
+    @MainActor
+    private func loadedWithTurntables(
+        listenings: Bool = true, messages: MessageCenter? = nil, then: (StylusModel) async throws -> Void
+    ) async throws {
+        try await loadedModel(inventory: (200, inventoryJSON), messages: messages) { model in
+            StubProtocol.answers["/rig/equipment"] = (200, [:], Data("""
+            {"items": [{"id": "rega", "label": "Rega Planar 2", "role": "physical_media", "physical_format": "vinyl", "has_remote": false},
+                       {"id": "sl3", "label": "Technics SL-3", "role": "physical_media", "physical_format": "vinyl", "has_remote": false}]}
+            """.utf8))
+            if listenings { StubProtocol.answers["/catalog/styli/listenings"] = (200, [:], Data(self.heardJSON.utf8)) }
+            await model.load()
+            try await then(model)
+        }
+    }
+
+    /// The bodies of every write so far to paths under `prefix`.
+    private func writtenBodies(_ prefix: String) throws -> [NSDictionary] {
+        try StubProtocol.requests.filter { $0.method != "GET" && $0.path?.hasPrefix(prefix) == true }.map {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap($0.body)) as? NSDictionary)
+        }
+    }
+
+    /// Naming the turntable of the stylus that is on moves none of its dates.
+    @MainActor
+    func testNamingATurntableSendsThePeriodBackWithIt() async throws {
+        let messages = MessageCenter()
+        try await loadedWithTurntables(messages: messages) { model in
+            StubProtocol.answers["/catalog/styli/3/mounts/7"] = (200, [:], Data(self.writeAnswer.utf8))
+            let unplaced = try XCTUnwrap(model.turntables.unplaced)
+            XCTAssertEqual(unplaced.id, 3)
+            let placed = await model.place(unplaced, on: "rega")
+            XCTAssertTrue(placed)
+            XCTAssertEqual(try self.writtenBodies("/catalog/styli/3/mounts/7"),
+                           [["mounted_at": "2026-11-20T09:00:13.412345678Z", "turntable_id": "rega"]])
+            XCTAssertEqual(messages.current?.text, "The 2M Blue is on the Rega Planar 2.")
+        }
+    }
+
+    @MainActor
+    func testPuttingOnAndAPeriodSayTheirTurntable() async throws {
+        try await loadedWithTurntables { model in
+            for path in ["/catalog/styli/4/mount", "/catalog/styli/3/mounts/7"] {
+                StubProtocol.answers[path] = (200, [:], Data(self.writeAnswer.utf8))
+            }
+            let place = model.turntables.place("sl3")
+            _ = await model.perform(.putOn(.existing(try XCTUnwrap(model.inventory?.entry(4))), replacing: nil, on: place))
+            XCTAssertEqual(try self.writtenBodies("/catalog/styli/4"), [["turntable_id": "sl3"]])
+
+            let entry = try XCTUnwrap(model.inventory?.entry(3))
+            var period = try XCTUnwrap(entry.openPeriod)
+            period.turntableId = "rega"
+            let from = try XCTUnwrap(Format.date(period.mountedAt))
+            for turntable in ["sl3", nil, "rega"] {
+                _ = await model.editPeriod(of: entry, period, from: from, to: nil, turntable: turntable)
+            }
+            // The owner takes the name back with ""; unchanged, it is left out.
+            XCTAssertEqual(try self.writtenBodies("/catalog/styli/3").map { $0["turntable_id"] as? String }, ["sl3", "", nil])
+        }
+    }
+
+    /// The answer goes back with the listening's own ends; none takes it back.
+    @MainActor
+    func testAnAnswerSaysWhichTurntableAListeningPlayedOn() async throws {
+        try await loadedWithTurntables { model in
+            let listening = try XCTUnwrap(model.listenings?.first)
+            XCTAssertEqual(listening.placement, .undecided)
+            await model.answer(listening, "sl3")
+            await model.answer(listening, nil)
+            let ends = ["from": "2026-12-20T20:00:00.5Z", "to": "2026-12-20T21:00:00Z"]
+            XCTAssertEqual(try self.writtenBodies("/catalog/styli/listenings"),
+                           [ends.merging(["turntable_id": "sl3"]) { $1 } as NSDictionary, ends as NSDictionary])
+        }
+    }
+
+    /// A board a release behind would ignore a turntable: none is offered,
+    /// whatever its rig lists.
+    @MainActor
+    func testBoardThatCannotNameTurntablesReadsAsOne() async throws {
+        try await loadedWithTurntables(listenings: false) { model in
+            XCTAssertEqual(model.phase, .loaded)
+            XCTAssertTrue(model.turntables.all.isEmpty)
+            XCTAssertNil(model.turntables.unplaced)
         }
     }
 

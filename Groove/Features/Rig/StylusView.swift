@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The turntable's styli: the one on the turntable and its life left, the
-/// others (stored or worn out), and vinyl heard while none was on. Wear is
+/// The styli: the one on each turntable and its life left, the others
+/// (stored or worn out), and vinyl that counts for none until the owner says. Wear is
 /// computed server-side from vinyl play time and the owner's mount periods
 /// (groove-catalog `/catalog/styli`, docs/stylus-policy.md there); the screen
 /// shows it as life left (`StylusMetrics.lifeLeftPercent`).
@@ -12,6 +12,11 @@ import SwiftUI
 /// is then told with Undo. Before the first stylus is registered, the screen
 /// is the add form.
 struct StylusView: View {
+    /// Opened from a turntable with no stylus on: once the styli are read,
+    /// asks which turntable the stylus that is on is on, or, with that known,
+    /// shows this one's Change stylus sheet.
+    var turntable: String?
+
     @Environment(AppSettings.self) private var settings
     @Environment(MessageCenter.self) private var messages
     @Environment(\.locale) private var locale
@@ -21,6 +26,8 @@ struct StylusView: View {
     @State private var firstDraft = StylusDraft(locale: .autoupdatingCurrent)
     /// Nothing is registered yet, so nothing is mounted: the first stylus goes on by default.
     @State private var firstMount = true
+    @State private var firstTurntable: String?
+    @State private var showListenings = false
     @State private var isSaving = false
     @State private var route: StylusRoute?
     @State private var historyID: Int64?
@@ -48,13 +55,19 @@ struct StylusView: View {
             model.configure(settings, messages: messages)
         }
         .onChange(of: model.phase) { _, phase in
-            if phase == .loaded { evaluateReminder() }
+            guard phase == .loaded else { return }
+            firstTurntable = firstTurntable ?? turntable
+            evaluateReminder()
+            if let turntable, model.hasAnyStylus, model.turntables.stylus(on: turntable) == nil {
+                route = model.turntables.unplaced.map(StylusRoute.place) ?? .change(turntable: turntable)
+            }
         }
         .onChange(of: model.mounted?.metrics.lifeLeftPercent) { _, _ in evaluateReminder() }
         .onChange(of: model.mounted?.profile.id) { _, _ in evaluateReminder() }
         .onChange(of: reminderEnabled) { _, _ in evaluateReminder() }
         .onChange(of: reminderThreshold) { _, _ in evaluateReminder() }
         .stylusSheets($route, model: model)
+        .navigationDestination(isPresented: $showListenings) { StylusListeningsView(model: model) }
         .navigationDestination(item: $historyID) { StylusHistoryView(model: model, stylusID: $0) }
     }
 
@@ -76,20 +89,28 @@ struct StylusView: View {
                 }
                 StylusFormSections(draft: $firstDraft, catalog: model.catalog, catalogFailed: model.catalogFailed)
                 if model.inventory != nil {
-                    StylusMountToggleSection(mount: $firstMount, hasMounted: false)
+                    StylusMountToggleSection(mount: $firstMount, turntables: model.turntables, turntable: $firstTurntable)
                 }
                 firstSaveSection
             } else {
                 if let inventory = model.inventory, inventory.unattributed.vinylHours > 0 {
                     unattributedSection(inventory)
                 }
-                turntableSection
+                if let hours = model.inventory?.unattributed.undecidedVinylHours, hours > 0 {
+                    undecidedSection(hours)
+                }
+                ForEach(model.turntables.cards) { cardSection($0) }
                 if let inventory = model.inventory {
                     if !inventory.others.isEmpty {
                         othersSection(inventory)
                     }
                     Section {
-                        StylusOpenRow(title: "Add a stylus") { route = .form(.add(putOn: model.mounted == nil)) }
+                        StylusOpenRow(title: "Add a stylus") { route = .form(.add(putOn: model.mounted == nil || !model.turntables.free.isEmpty)) }
+                        if model.turntables.several {
+                            StylusOpenRow(title: StylusListeningsView.title, subtitle: "Which turntable each record played on") {
+                                showListenings = true
+                            }
+                        }
                     }
                 }
                 if model.mounted != nil {
@@ -110,7 +131,7 @@ struct StylusView: View {
                     set: { gapChoice[gap] = $0 }
                 )
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("\(Format.hours(gap.vinylHours)) \(gap.span)")
+                    Text("\(Format.hours(gap.vinylHours))\(gap.turntableId.map { " on the \(model.turntables.label($0))" } ?? "") \(gap.span)")
                         .foregroundStyle(Brand.text)
                     Picker("It was", selection: choice) {
                         ForEach(inventory.styli) { entry in
@@ -136,23 +157,44 @@ struct StylusView: View {
         }
     }
 
+    /// Styli were on several turntables and nothing says which one played.
+    private func undecidedSection(_ hours: Double) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("\(Format.hours(hours)) of records on a turntable Oceano couldn't tell").foregroundStyle(Brand.text)
+                Button("Say which…") { showListenings = true }
+                    .fontWeight(.semibold)
+                    .buttonStyle(.borderless)
+            }
+            .padding(.vertical, 4)
+        } footer: {
+            Text("They count for no stylus until you say which turntable they played on.")
+                .foregroundStyle(Brand.muted)
+        }
+    }
+
     // MARK: - On the turntable
 
-    private var turntableSection: some View {
+    /// One turntable: the stylus on it, or none.
+    private func cardSection(_ card: TurntableCard) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 0) {
-                if let entry = model.mounted {
+                switch card {
+                case .mounted(let entry):
                     mountedCard(entry)
-                } else {
-                    Text(StylusText.noneOnTitle)
+                    inputHint(entry.turntableId)
+                case .empty(let table):
+                    let place = model.turntables.place(table?.id)
+                    Text(place.isNamed ? "No stylus on \(place.words)" : StylusText.noneOnTitle)
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(Brand.text)
-                    Text(StylusText.noneOnLine)
+                    Text(place.isNamed ? "Records you play there count for no stylus." : StylusText.noneOnLine)
                         .font(.subheadline)
                         .foregroundStyle(Brand.muted)
                         .padding(.top, 6)
-                    StylusPrimaryButton(title: "Put a stylus on") { route = .change }
+                    StylusPrimaryButton(title: "Put a stylus on") { route = .change(turntable: table?.id) }
                         .padding(.top, 20)
+                    inputHint(table?.id)
                 }
             }
             .padding(.vertical, 12)
@@ -165,12 +207,23 @@ struct StylusView: View {
     }
 
     @ViewBuilder
+    private func inputHint(_ turntable: String?) -> some View {
+        if let hint = model.turntables.inputHint(turntable) {
+            Label(hint, systemImage: "cable.connector")
+                .font(.subheadline)
+                .foregroundStyle(Brand.warn)
+                .padding(.top, 16)
+        }
+    }
+
+    @ViewBuilder
     private func mountedCard(_ entry: StylusEntry) -> some View {
         let p = entry.profile
         let m = entry.metrics
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("ON THE TURNTABLE")
+                Text(model.turntables.heading(entry.turntableId))
+                    .textCase(.uppercase)
                     .font(.footnote.weight(.semibold))
                     .tracking(0.6)
                     .foregroundStyle(Brand.ok)
@@ -206,11 +259,31 @@ struct StylusView: View {
                 .padding(.top, 16)
         }
 
+        if let hours = entry.inferredVinylHours {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(Format.hours(hours)) of it is Oceano's best guess, from the amplifier's input.")
+                    .foregroundStyle(Brand.muted)
+                Button("Check it") { showListenings = true }.buttonStyle(.borderless)
+            }
+            .font(.subheadline)
+            .padding(.top, 16)
+        }
+
+        if model.turntables.unplaced?.id == entry.id {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Which turntable is it on? Each one counts the records played on it.")
+                    .foregroundStyle(Brand.muted)
+                Button("Choose the turntable") { route = .place(entry) }.buttonStyle(.borderless)
+            }
+            .font(.subheadline)
+            .padding(.top, 16)
+        }
+
         // A board a release behind the inventory replaces its stylus through
         // `/catalog/stylus`, as before the inventory.
         Group {
             if model.inventory != nil {
-                StylusPrimaryButton(title: "Change stylus") { route = .change }
+                StylusPrimaryButton(title: "Change stylus") { route = .change(turntable: entry.turntableId) }
             } else {
                 StylusPrimaryButton(title: StylusFormSheet.replaceNow) { route = .form(.replace(p)) }
             }
@@ -250,9 +323,9 @@ struct StylusView: View {
         Section {
             Button {
                 guard !isSaving else { return }
-                if let change = model.putOnConfirmation(firstDraft.request, mount: firstMount) {
+                if let candidate = model.toPutOn(firstDraft.request, mount: firstMount) {
                     // Over the form, which stays filled in if it is cancelled.
-                    route = .confirm(change)
+                    route = .putOn(candidate, turntable: firstTurntable)
                     return
                 }
                 isSaving = true

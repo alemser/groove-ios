@@ -12,6 +12,11 @@ final class StylusModel {
     var state: StylusState?
     /// Nil on a board without the inventory (it answers 404), and before the first load.
     var inventory: StylusInventory?
+    /// Which turntable the vinyl played on. Nil on a board that can't name
+    /// turntables (a release behind), which would ignore one sent to it.
+    var listenings: [StylusListening]?
+    /// The hi-fi's equipment, for its turntables; empty while unread.
+    var equipment: [RigEquipmentItem] = []
     var catalog: [StylusCatalogItem] = []
     /// The model list didn't load, and none was loaded before.
     var catalogFailed = false
@@ -22,7 +27,13 @@ final class StylusModel {
     private var settings: AppSettings?
     private var messages: MessageCenter?
 
-    /// The stylus on the turntable.
+    /// The turntables a stylus can be on, and which stylus is on each.
+    var turntables: StylusTurntables {
+        StylusTurntables(equipment: listenings == nil ? [] : equipment,
+                         mounted: inventory?.allMounted ?? [mounted].compactMap { $0 })
+    }
+
+    /// The stylus on the turntable, the most worn of several.
     var mounted: StylusEntry? {
         if let inventory { return inventory.mounted }
         return state?.mountedEntry
@@ -50,6 +61,8 @@ final class StylusModel {
         async let stateTask = service.stylusState()
         async let inventoryTask = service.stylusInventory()
         async let catalogTask = service.stylusCatalog()
+        async let listeningsTask = service.stylusListenings()
+        async let equipmentTask = service.rigEquipment()
         do {
             state = try await stateTask
         } catch {
@@ -72,6 +85,10 @@ final class StylusModel {
                 return
             }
         }
+        // Without these the screen is the one of a single turntable. A reload
+        // keeps what it already had.
+        listenings = (try? await listeningsTask) ?? listenings
+        equipment = (try? await equipmentTask) ?? equipment
         // The reference catalog only feeds the model picker; without it, a
         // stylus is typed in. A reload keeps the list it already had.
         if let loaded = try? await catalogTask {
@@ -92,12 +109,12 @@ final class StylusModel {
         return StylusNewStylus(request: req, sentenceName: model, hours: req.initialUsedHours ?? 0)
     }
 
-    /// The confirmation a new stylus from the add form goes through when it
-    /// is put on; nil when it is written at once (kept off, or a board without
+    /// The new stylus from the add form, to be put on through its
+    /// confirmation (`StylusPutOnSheet`); nil when it is written at once (kept off, or a board without
     /// the inventory, which mounts its one stylus through `add`).
-    func putOnConfirmation(_ req: StylusSaveRequest, mount: Bool) -> StylusChange? {
+    func toPutOn(_ req: StylusSaveRequest, mount: Bool) -> StylusCandidate? {
         guard mount, inventory != nil else { return nil }
-        return .putOn(.new(newStylus(req)), replacing: mounted)
+        return .new(newStylus(req))
     }
 
     /// A new stylus kept off the turntable: written at once, then Undo. A
@@ -131,11 +148,15 @@ final class StylusModel {
     func perform(_ change: StylusChange, at: Date? = nil) async -> Bool {
         let request: (CatalogService) async throws -> StylusWriteAnswer
         switch change {
-        case let .putOn(.existing(b), _): request = { try await $0.stylusAction(id: b.id, .mount, at: at) }
-        case let .putOn(.new(n), _):
-            request = { try await $0.registerStylus(StylusRegisterRequest(stylus: n.request, mount: true, at: at.map(Format.wire))) }
+        case let .putOn(.existing(b), _, place, _):
+            request = { try await $0.stylusAction(id: b.id, .mount, at: at, turntable: place.turntableId) }
+        case let .putOn(.new(n), _, place, _):
+            request = {
+                try await $0.registerStylus(StylusRegisterRequest(
+                    stylus: n.request, mount: true, at: at.map(Format.wire), turntableId: place.turntableId))
+            }
         case let .removePeriod(period, x): request = { try await $0.deleteStylusMount(id: x.id, mountId: period.id) }
-        case let .takeOff(a): request = { try await $0.stylusAction(id: a.id, .unmount, at: at) }
+        case let .takeOff(a, _): request = { try await $0.stylusAction(id: a.id, .unmount, at: at) }
         case let .wearOut(a): request = { try await $0.stylusAction(id: a.id, .retire, at: at) }
         case let .bringBack(a): request = { try await $0.stylusAction(id: a.id, .unretire) }
         case let .delete(a): request = { try await $0.deleteStylus(id: a.id) }
@@ -143,22 +164,45 @@ final class StylusModel {
             // The period the gap covers; an open gap: on from its start.
             guard let from = Format.date(gap.from) else { return false }
             if let to = Format.date(gap.to) {
-                request = { try await $0.addStylusMount(id: b.id, from: from, to: to) }
+                request = { try await $0.addStylusMount(id: b.id, StylusPeriodRequest(from: from, to: to, turntableId: gap.turntableId)) }
             } else {
-                request = { try await $0.stylusAction(id: b.id, .mount, at: from) }
+                request = { try await $0.stylusAction(id: b.id, .mount, at: from, turntable: gap.turntableId) }
             }
         }
         return await write(request) { change.doneMessage(after: $0) }
     }
 
-    @discardableResult
-    func addPeriod(to x: StylusEntry, from: Date, to: Date) async -> Bool {
-        await write({ try await $0.addStylusMount(id: x.id, from: from, to: to) }) { _ in StylusChange.periodAdded(to: x) }
+    /// Names the turntable a mounted stylus is on.
+    func place(_ x: StylusEntry, on turntable: String) async -> Bool {
+        guard let open = x.openPeriod else { return false }
+        let label = turntables.label(turntable)
+        return await write({
+            try await $0.editStylusMount(id: x.id, mountId: open.id, StylusPeriodRequest(placing: open, on: turntable))
+        }) { _ in StylusChange.placed(x, on: label) }
+    }
+
+    /// Saves which turntable a listening played on; nil takes an answer back.
+    /// The same list changes it again, so it offers no Undo.
+    func answer(_ l: StylusListening, _ turntable: String?) async {
+        _ = await attempt { service in
+            self.listenings = try await service.answerStylusListening(
+                StylusListeningAnswer(from: l.from, to: l.to, turntableId: turntable))
+            self.dropUndo()
+            self.inventory = (try? await service.stylusInventory()) ?? self.inventory
+        }
     }
 
     @discardableResult
-    func editPeriod(of x: StylusEntry, _ period: StylusMountPeriod, from: Date, to: Date?) async -> Bool {
-        let req = StylusPeriodRequest(editing: period, from: from, to: to)
+    func addPeriod(to x: StylusEntry, from: Date, to: Date, turntable: String?) async -> Bool {
+        let req = StylusPeriodRequest(from: from, to: to, turntableId: turntable)
+        return await write({ try await $0.addStylusMount(id: x.id, req) }) { _ in StylusChange.periodAdded(to: x) }
+    }
+
+    @discardableResult
+    func editPeriod(of x: StylusEntry, _ period: StylusMountPeriod, from: Date, to: Date?, turntable: String?) async -> Bool {
+        // Sent only when it changed: "" is the owner taking the name back.
+        let moved = turntable == period.turntableId ? nil : turntable ?? ""
+        let req = StylusPeriodRequest(editing: period, from: from, to: to, turntableId: moved)
         return await write({ try await $0.editStylusMount(id: x.id, mountId: period.id, req) }) { _ in
             StylusChange.periodSaved(of: x)
         }
@@ -177,6 +221,7 @@ final class StylusModel {
         dropUndo()
         _ = await attempt { service in
             self.inventory = try await service.undoStylus(undo)
+            await self.rereadListenings(service)
             self.messages?.info(StylusChange.undone)
         }
     }
@@ -201,7 +246,14 @@ final class StylusModel {
             if let undo = answer.undo, let text = done(answer.inventory) {
                 self.undoMessage = self.messages?.undoable(text) { await self.undo(undo) }
             }
+            await self.rereadListenings(service)
         }
+    }
+
+    /// A change of the inventory can move the vinyl heard to another stylus.
+    private func rereadListenings(_ service: CatalogService) async {
+        guard listenings != nil else { return }
+        listenings = (try? await service.stylusListenings()) ?? listenings
     }
 
     /// A write on `/catalog/stylus`, which answers with the mounted stylus

@@ -212,14 +212,27 @@ private struct StylusTextField: View {
 /// is mounted (the caller's initial value).
 struct StylusMountToggleSection: View {
     @Binding var mount: Bool
-    /// Whether a stylus is on the turntable now: the label then says it is stored.
-    let hasMounted: Bool
+    let turntables: StylusTurntables
+    /// The one it goes on, asked when the hi-fi has turntables.
+    @Binding var turntable: String?
+
+    /// Whether a stylus is on that turntable now: the label then says it is stored.
+    private var hasMounted: Bool { turntables.unplaced != nil || turntables.stylus(on: turntable) != nil }
 
     var body: some View {
         Section {
             Toggle(hasMounted ? "Put it on the turntable now (the stylus there now is stored)" : "Put it on the turntable now",
                    isOn: $mount)
+            if mount, !turntables.all.isEmpty {
+                StylusTurntablePicker(turntables: turntables, selection: $turntable)
+            }
+        } footer: {
+            if mount, !turntables.all.isEmpty {
+                Text(StylusPlaceSheet.notListed).foregroundStyle(Brand.muted)
+            }
         }
+        // The first with no stylus on, until the owner picks one.
+        .onAppear { turntable = turntable ?? turntables.startId }
     }
 }
 
@@ -227,7 +240,7 @@ struct StylusMountToggleSection: View {
 /// sheet stays), or the stylus goes on the turntable once this is confirmed.
 enum StylusFormOutcome {
     case saved, failed
-    case confirm(StylusChange)
+    case putOn(StylusCandidate)
 }
 
 /// Adding a stylus, editing one, or replacing the mounted one, in a sheet
@@ -235,8 +248,9 @@ enum StylusFormOutcome {
 /// form: cancelling it comes back to the form as it was filled in.
 struct StylusFormSheet: View {
     enum Target: Identifiable {
-        /// `putOn`: the "Put it on the turntable now" toggle starts on.
-        case add(putOn: Bool)
+        /// `putOn`: the "Put it on the turntable now" toggle starts on;
+        /// `turntable`: the one it starts at.
+        case add(putOn: Bool, turntable: String? = nil)
         case edit(StylusProfile)
         /// On a board without the inventory: the mounted stylus retired and a
         /// new one mounted now. The form starts at its model, brand new, and
@@ -253,25 +267,22 @@ struct StylusFormSheet: View {
     }
 
     let target: Target
-    let catalog: [StylusCatalogItem]
-    let catalogFailed: Bool
+    let model: StylusModel
+    let save: (StylusSaveRequest, _ mount: Bool) async -> StylusFormOutcome
+
     /// Whether a new stylus goes on the turntable is asked only when the board
     /// has an inventory to store it in.
-    let offersMount: Bool
-    /// Whether a stylus is on the turntable now, which a new one put on replaces.
-    let hasMounted: Bool
-    let save: (StylusSaveRequest, _ mount: Bool) async -> StylusFormOutcome
-    /// Runs a confirmed change; true when it was written.
-    let perform: (StylusChange, _ at: Date?) async -> Bool
+    private var offersMount: Bool { model.inventory != nil }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     /// Filled in from `target`, with the screen's locale, when the sheet appears.
     @State private var draft = StylusDraft(locale: .autoupdatingCurrent)
     @State private var mount = true
+    @State private var turntable: String?
     @State private var confirmingReplace = false
     @State private var isReplacing = false
-    @State private var confirming: StylusChange?
+    @State private var puttingOn: StylusCandidate?
     @State private var confirmed = false
 
     var body: some View {
@@ -284,14 +295,14 @@ struct StylusFormSheet: View {
             switch await save(draft.request, mount) {
             case .saved: return true
             case .failed: return false
-            case .confirm(let change):
-                confirming = change
+            case .putOn(let candidate):
+                puttingOn = candidate
                 return false
             }
         }) {
-            StylusFormSections(draft: $draft, catalog: catalog, catalogFailed: catalogFailed)
+            StylusFormSections(draft: $draft, catalog: model.catalog, catalogFailed: model.catalogFailed)
             if case .add = target, offersMount {
-                StylusMountToggleSection(mount: $mount, hasMounted: hasMounted)
+                StylusMountToggleSection(mount: $mount, turntables: model.turntables, turntable: $turntable)
             }
         }
         .confirmationDialog("Replace stylus", isPresented: $confirmingReplace, titleVisibility: .visible) {
@@ -307,17 +318,16 @@ struct StylusFormSheet: View {
         } message: {
             Text("The current stylus will be retired and the new one put on the turntable, its usage counted from zero.")
         }
-        .sheet(item: $confirming, onDismiss: { if confirmed { dismiss() } }) { change in
-            StylusConfirmSheet(change: change) { at in
-                let done = await perform(change, at)
-                confirmed = done
-                return done
+        .sheet(isPresented: $puttingOn.isPresent(), onDismiss: { if confirmed { dismiss() } }) {
+            if let puttingOn {
+                StylusPutOnSheet(model: model, candidate: puttingOn, turntable: turntable) { confirmed = true }
             }
         }
         .onAppear {
             switch target {
-            case .add(let putOn):
+            case .add(let putOn, let on):
                 mount = putOn
+                turntable = on ?? turntable
                 draft = StylusDraft(locale: locale)
             case .edit(let p): draft = StylusDraft(profile: p, locale: locale)
             case .replace(let p): draft = StylusDraft(profile: p, asNew: true, locale: locale)

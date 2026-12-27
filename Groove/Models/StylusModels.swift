@@ -176,14 +176,18 @@ struct StylusInventory: Decodable {
     var styli: [StylusEntry]
     var unattributed: StylusUnattributed
 
-    var mounted: StylusEntry? { styli.first { $0.profile.lifecycle == .mounted } }
+    /// Every stylus on a turntable, one per turntable.
+    var allMounted: [StylusEntry] { styli.filter { $0.profile.lifecycle == .mounted } }
+    /// The stylus on the turntable; of several, the most worn, whose
+    /// replacement comes first (as `GET /catalog/stylus` answers).
+    var mounted: StylusEntry? { allMounted.max { $0.metrics.wearPercent < $1.metrics.wearPercent } }
     var others: [StylusEntry] { styli.filter { $0.profile.lifecycle != .mounted } }
 
     func entry(_ id: Int64) -> StylusEntry? { styli.first { $0.id == id } }
 
     /// Where a new past period starts in its sheet: the `stylusEarlierDefault`
     /// before the earliest period of any stylus, which overlaps none (the
-    /// catalog refuses two styli on the turntable at once, `stylus.Check`
+    /// catalog refuses two styli on a turntable at once, `stylus.Check`
     /// there); with no period yet, the one before `now`.
     func pastPeriodDefault(now: Date) -> (from: Date, to: Date) {
         let starts = styli.flatMap(\.mounts).compactMap { Format.date($0.mountedAt) }
@@ -200,10 +204,17 @@ let stylusEarlierDefault: TimeInterval = 60 * 60
 struct StylusEntry: Decodable, Identifiable {
     var profile: StylusProfile
     var metrics: StylusMetrics
+    /// The part of its vinyl hours only the amplifier's input placed on it; nil for none.
+    var inferredVinylHours: Double? = nil
     /// Newest first.
     var mounts: [StylusMountPeriod]
 
     var id: Int64 { profile.id }
+
+    /// The period it is on the turntable in now; nil while it is off.
+    var openPeriod: StylusMountPeriod? { mounts.first { $0.unmountedAt == nil } }
+    /// The turntable it is on now; nil when it is off, or the owner has named none.
+    var turntableId: String? { openPeriod?.turntableId }
 
     /// How a stylus is offered for vinyl heard with no stylus on: two of the
     /// same model read apart by their hours. Every stylus is offered, worn-out
@@ -240,16 +251,18 @@ struct StylusEntry: Decodable, Identifiable {
     /// went on when it was installed. Nil for a stylus not on the turntable.
     var mountedSince: String? {
         guard profile.state != nil else { return profile.installedAt }
-        return mounts.first { $0.unmountedAt == nil }?.mountedAt
+        return openPeriod?.mountedAt
     }
 
     /// Only a stylus that never wore vinyl can be deleted; one with hours is retired.
     var canDelete: Bool { metrics.vinylHoursSinceInstall == 0 }
 }
 
-/// One period a stylus was on the turntable. No `unmountedAt`: still on.
+/// One period a stylus was on a turntable. No `unmountedAt`: still on. No
+/// `turntableId`: the owner has not named which turntable.
 struct StylusMountPeriod: Decodable, Identifiable {
     var id: Int64
+    var turntableId: String?
     var mountedAt: String
     var unmountedAt: String?
     var vinylHours: Double
@@ -258,10 +271,15 @@ struct StylusMountPeriod: Decodable, Identifiable {
 struct StylusUnattributed: Decodable {
     var vinylHours: Double
     var gaps: [StylusGap]
+    /// Heard with styli on several turntables and nothing saying which one
+    /// played (`StylusListening`); nil for none.
+    var undecidedVinylHours: Double?
 }
 
-/// Vinyl heard while no stylus was mounted. No `to`: no stylus is on now.
+/// Vinyl heard while no stylus was mounted, on `turntableId` when the plays
+/// name one. No `to`: no stylus is on now.
 struct StylusGap: Decodable, Hashable {
+    var turntableId: String?
     var from: String
     var to: String?
     var vinylHours: Double
@@ -292,29 +310,37 @@ struct StylusRegisterRequest: Encodable {
     var mount: Bool
     /// When it went on (`Format.wire`); absent means now.
     var at: String? = nil
+    /// The turntable it goes on; absent means the one in use.
+    var turntableId: String? = nil
 
-    private enum CodingKeys: String, CodingKey { case mount, at }
+    private enum CodingKeys: String, CodingKey { case mount, at, turntableId }
 
     func encode(to encoder: Encoder) throws {
         try stylus.encode(to: encoder)
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(mount, forKey: .mount)
         try c.encodeIfPresent(at, forKey: .at)
+        try c.encodeIfPresent(turntableId, forKey: .turntableId)
     }
 }
 
 /// The optional body of mount, unmount and retire: when it happened
-/// (`Format.wire`); absent means now.
+/// (`Format.wire`); absent means now. A mount also names the turntable;
+/// absent means the one in use.
 struct StylusAtRequest: Encodable {
     var at: String?
+    var turntableId: String? = nil
 }
 
-/// A mount period's dates (`Format.wire`). No `unmountedAt`, on an edit: still on.
+/// A mount period's dates (`Format.wire`) and turntable. No `unmountedAt`, on
+/// an edit: still on. No `turntableId`: left as it is; empty: none named.
 struct StylusPeriodRequest: Encodable {
+    var turntableId: String?
     var mountedAt: String
     var unmountedAt: String?
 
-    init(from: Date, to: Date?) {
+    init(from: Date, to: Date?, turntableId: String? = nil) {
+        self.turntableId = turntableId
         mountedAt = Format.wire(from)
         unmountedAt = to.map(Format.wire)
     }
@@ -323,9 +349,17 @@ struct StylusPeriodRequest: Encodable {
     /// as the catalog sent it, since the picker shows minutes and rounding a
     /// swap's seconds away would make two periods overlap (the Studio's
     /// `editedInput`). Only a changed moment is re-encoded.
-    init(editing period: StylusMountPeriod, from: Date, to: Date?) {
+    init(editing period: StylusMountPeriod, from: Date, to: Date?, turntableId: String? = nil) {
+        self.turntableId = turntableId
         mountedAt = Self.edited(period.mountedAt, from)
         unmountedAt = to.map { Self.edited(period.unmountedAt, $0) }
+    }
+
+    /// The same period, on another turntable.
+    init(placing period: StylusMountPeriod, on turntableId: String) {
+        self.turntableId = turntableId
+        mountedAt = period.mountedAt
+        unmountedAt = period.unmountedAt
     }
 
     private static func edited(_ original: String?, _ value: Date) -> String {

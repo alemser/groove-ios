@@ -65,9 +65,7 @@ struct StylusDetailView: View {
 
             Section {
                 StylusPrimaryButton(title: p.lifecycle == .retired ? "Bring it back…" : "Put it on the turntable…") {
-                    route = .confirm(p.lifecycle == .retired
-                        ? .bringBack(entry)
-                        : .putOn(.existing(entry), replacing: model.mounted))
+                    route = p.lifecycle == .retired ? .confirm(.bringBack(entry)) : .putOn(.existing(entry), turntable: nil)
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
