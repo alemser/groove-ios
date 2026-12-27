@@ -59,7 +59,7 @@ final class StylusModel {
         if state == nil { phase = .loading }
         let service = CatalogService(settings: settings)
         async let stateTask = service.stylusState()
-        async let inventoryTask = service.stylusInventory()
+        async let inventoryTask = service.stylusInventoryIfAny()
         async let catalogTask = service.stylusCatalog()
         async let listeningsTask = service.stylusListenings()
         async let equipmentTask = service.rigEquipment()
@@ -77,8 +77,6 @@ final class StylusModel {
         // reload keeps the inventory it already had.
         do {
             inventory = try await inventoryTask
-        } catch let APIError.http(status, _) where status == 404 {
-            inventory = nil
         } catch {
             if inventory == nil {
                 phase = .error(error.localizedForDisplay)

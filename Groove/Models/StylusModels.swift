@@ -161,12 +161,29 @@ struct StylusState: Decodable {
 
 /// What Home and Hi-Fi show of the stylus (`CatalogService.stylusSummary`).
 struct StylusSummary {
-    var state: StylusState
-    /// From the inventory; nil on a board without one, or when it didn't answer.
-    var styliRegistered: Bool?
-
+    /// Every stylus on a turntable, in the Stylus screen's order.
+    let mounted: [StylusEntry]
     /// Styli are registered but none is on the turntable.
-    var noneOn: Bool { state.profile == nil && styliRegistered == true }
+    let noneOn: Bool
+    private let turntables: StylusTurntables
+
+    /// `equipment`: nil while the hi-fi hasn't said what it has.
+    /// `hasOthers`: styli are registered that are on no turntable.
+    init(mounted: [StylusEntry], equipment: [RigEquipmentItem]?, hasOthers: Bool) {
+        self.mounted = mounted
+        noneOn = mounted.isEmpty && hasOthers
+        turntables = StylusTurntables(equipment: equipment, mounted: mounted)
+    }
+
+    /// "On the Technics SL-3": which turntable a stylus is on, told only when several are on.
+    func turntableLine(_ entry: StylusEntry) -> String? {
+        mounted.count > 1 ? turntables.heading(entry.turntableId) : nil
+    }
+
+    /// Home's line under a stylus's name.
+    func homeLine(_ entry: StylusEntry) -> String {
+        [turntableLine(entry), entry.metrics.lifeLeftLabel].compactMap { $0 }.joined(separator: " · ")
+    }
 }
 
 /// `GET /catalog/styli`, and the answer of every inventory write: every

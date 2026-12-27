@@ -563,13 +563,15 @@ struct CatalogService {
         try await api.get("/catalog/stylus")
     }
 
-    /// The Home and Hi-Fi summaries: the stylus on the turntable, and whether
-    /// any stylus is registered. An inventory that gives no answer keeps what
-    /// `previous` knew (nil: unknown, or a board without the inventory).
-    func stylusSummary(keeping previous: StylusSummary?) async throws -> StylusSummary {
-        let state = try await stylusState()
-        let registered = (try? await stylusInventory()).map { !$0.styli.isEmpty } ?? previous?.styliRegistered
-        return StylusSummary(state: state, styliRegistered: registered)
+    /// The Home and Hi-Fi summaries: every stylus on a turntable. The hi-fi is
+    /// asked for the turntables' names only when several are on.
+    func stylusSummary() async throws -> StylusSummary {
+        guard let inventory = try await stylusInventoryIfAny() else {
+            return StylusSummary(mounted: [try await stylusState().mountedEntry].compactMap { $0 }, equipment: nil, hasOthers: false)
+        }
+        let mounted = inventory.allMounted
+        return StylusSummary(mounted: mounted, equipment: mounted.count > 1 ? try? await rigEquipment() : nil,
+                             hasOthers: !inventory.others.isEmpty)
     }
 
     func stylusCatalog() async throws -> [StylusCatalogItem] {
@@ -592,6 +594,16 @@ struct CatalogService {
 
     func stylusInventory() async throws -> StylusInventory {
         try await api.get("/catalog/styli")
+    }
+
+    /// Nil on a board a release behind, which has no inventory (404). Any other
+    /// failure is not one, and throws.
+    func stylusInventoryIfAny() async throws -> StylusInventory? {
+        do {
+            return try await stylusInventory()
+        } catch let APIError.http(status, _) where status == 404 {
+            return nil
+        }
     }
 
     func registerStylus(_ req: StylusRegisterRequest) async throws -> StylusWriteAnswer {

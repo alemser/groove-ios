@@ -40,9 +40,9 @@ struct HomeView: View {
                 if remoteAvailable {
                     remoteSection
                 }
-                // The stylus on, or that none is while styli are registered.
-                if stylus?.state.profile != nil || stylus?.noneOn == true {
-                    stylusSection
+                // Every stylus on, or that none is while styli are registered.
+                if let stylus, stylus.noneOn || !stylus.mounted.isEmpty {
+                    stylusSection(stylus)
                 }
                 if attention.count > 0 {
                     attentionSection
@@ -104,7 +104,7 @@ struct HomeView: View {
 
     private func loadStylusState() async {
         guard settings.isConfigured else { return }
-        if let summary = try? await CatalogService(settings: settings).stylusSummary(keeping: stylus) {
+        if let summary = try? await CatalogService(settings: settings).stylusSummary() {
             stylus = summary
         }
     }
@@ -343,24 +343,24 @@ struct HomeView: View {
 
     // MARK: - Stylus
 
-    private var stylusSection: some View {
+    private func stylusSection(_ summary: StylusSummary) -> some View {
         Section("Stylus") {
-            NavigationLink {
-                StylusView()
-            } label: {
-                if let state = stylus?.state, let profile = state.profile {
+            ForEach(summary.mounted) { entry in
+                NavigationLink { StylusView() } label: {
                     IconRow(
-                        title: profile.displayName,
-                        subtitle: state.metrics.lifeLeftLabel,
+                        title: entry.profile.displayName,
+                        subtitle: summary.homeLine(entry),
                         icon: "gauge.with.dots.needle.33percent",
                         tint: Brand.gold,
-                        subtitleColor: attention.rigAttentionCount > 0 ? Brand.warn : Brand.muted
+                        subtitleColor: StylusReminderSettings.isDue(entry.metrics) ? Brand.warn : Brand.muted
                     )
-                } else {
-                    StylusNoneOnRow()
                 }
+                .accessibilityHint("Opens stylus tracking")
             }
-            .accessibilityHint("Opens stylus tracking")
+            if summary.noneOn {
+                NavigationLink { StylusView() } label: { StylusNoneOnRow() }
+                    .accessibilityHint("Opens stylus tracking")
+            }
         }
     }
 
