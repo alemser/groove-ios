@@ -46,7 +46,7 @@ struct StylusHistoryView: View {
                 } header: {
                     Text(entry.profile.displayName)
                 } footer: {
-                    Text("Tap a period to correct its dates; swipe it to remove it.")
+                    Text("Tap a period to correct it; swipe it to remove it.")
                         .foregroundStyle(Brand.muted)
                 }
 
@@ -67,10 +67,12 @@ struct StylusHistoryView: View {
                     StylusPeriodSheet(
                         title: "Add a past period",
                         from: start.from,
-                        to: start.to
-                    ) { from, to in
+                        to: start.to,
+                        turntables: model.turntables,
+                        turntable: model.turntables.several ? nil : model.turntables.all.first?.id
+                    ) { from, to, turntable in
                         guard let entry = model.inventory?.entry(stylusID) else { return false }
-                        return await model.addPeriod(to: entry, from: from, to: to ?? Date())
+                        return await model.addPeriod(to: entry, from: from, to: to ?? Date(), turntable: turntable)
                     }
                 }
             case .edit(let period):
@@ -78,10 +80,12 @@ struct StylusHistoryView: View {
                     title: "Edit period",
                     from: Format.date(period.mountedAt) ?? Date(),
                     to: period.unmountedAt == nil ? nil : (Format.date(period.unmountedAt) ?? Date()),
-                    requiresChange: true
-                ) { from, to in
+                    requiresChange: true,
+                    turntables: model.turntables,
+                    turntable: period.turntableId
+                ) { from, to, turntable in
                     guard let entry = model.inventory?.entry(stylusID) else { return false }
-                    return await model.editPeriod(of: entry, period, from: from, to: to)
+                    return await model.editPeriod(of: entry, period, from: from, to: to, turntable: turntable)
                 }
             }
         }
@@ -109,6 +113,11 @@ struct StylusHistoryView: View {
                     .font(.caption)
                     .foregroundStyle(period.unmountedAt == nil ? Brand.ok : Brand.muted)
                     .accessibilityLabel(period.unmountedAt == nil ? "still on" : "until \(Format.absolute(period.unmountedAt))")
+                if let id = period.turntableId {
+                    Text(model.turntables.heading(id))
+                        .font(.caption)
+                        .foregroundStyle(Brand.muted)
+                }
             }
             Spacer()
             Text(Format.hours(period.vinylHours))

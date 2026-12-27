@@ -7,6 +7,9 @@ struct EquipmentDetailView: View {
     let model: EquipmentRemoteModel
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppSettings.self) private var settings
+    /// For a turntable's stylus; nil from a board that can't tell which it is.
+    @State private var styli: StylusInventory?
     @State private var learnRequest: LearnRequestItem?
     @State private var showAddButton = false
     @State private var showDeleteConfirm = false
@@ -35,6 +38,18 @@ struct EquipmentDetailView: View {
                 if currentItem.id != "amplifier" {
                     let wired = currentItem.wiredInputLabels(model.amplifierInputs)
                     InfoRow(label: "Input", value: wired.isEmpty ? "Not connected" : wired.joined(separator: ", "))
+                }
+            }
+
+            if currentItem.isTurntable {
+                if (currentItem.inputIds ?? []).isEmpty, !model.amplifierInputs.isEmpty {
+                    Section {
+                        Text("Choose its input in Edit, so Oceano knows when this turntable plays and counts the right stylus.")
+                            .foregroundStyle(Brand.warn)
+                    }
+                }
+                if let styli {
+                    TurntableStylusSection(item: currentItem, inventory: styli)
                 }
             }
 
@@ -75,6 +90,10 @@ struct EquipmentDetailView: View {
         }
         .scrollContentBackground(.hidden)
         .grooveScreenBackground()
+        .onAppear {
+            guard currentItem.isTurntable else { return }
+            Task { styli = await CatalogService(settings: settings).turntableStyli() ?? styli }
+        }
         .navigationTitle(currentItem.label)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -128,6 +147,7 @@ struct EquipmentDetailView: View {
 struct ConnectedToSection: View {
     let inputs: [RigInputStatus]
     @Binding var ticked: Set<String>
+    var isTurntable = false
 
     var body: some View {
         if !inputs.isEmpty {
@@ -143,7 +163,8 @@ struct ConnectedToSection: View {
             } header: {
                 Text("Connected To")
             } footer: {
-                Text("The amplifier input it's plugged into. Tick more than one if it is.")
+                Text("The amplifier input it's plugged into. Tick more than one if it is."
+                     + (isTurntable ? " Oceano counts its stylus's wear from the records it hears there." : ""))
                     .foregroundStyle(Brand.muted)
             }
         }
@@ -226,7 +247,7 @@ struct EquipmentEditForm: View {
                     }
                 }
 
-                ConnectedToSection(inputs: wiringInputs, ticked: $ticked)
+                ConnectedToSection(inputs: wiringInputs, ticked: $ticked, isTurntable: physicalFormat == RigEquipmentItem.turntableFormat)
 
             }
             .scrollContentBackground(.hidden)

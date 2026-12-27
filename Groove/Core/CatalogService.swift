@@ -563,13 +563,15 @@ struct CatalogService {
         try await api.get("/catalog/stylus")
     }
 
-    /// The Home and Hi-Fi summaries: the stylus on the turntable, and whether
-    /// any stylus is registered. An inventory that gives no answer keeps what
-    /// `previous` knew (nil: unknown, or a board without the inventory).
-    func stylusSummary(keeping previous: StylusSummary?) async throws -> StylusSummary {
-        let state = try await stylusState()
-        let registered = (try? await stylusInventory()).map { !$0.styli.isEmpty } ?? previous?.styliRegistered
-        return StylusSummary(state: state, styliRegistered: registered)
+    /// The Home and Hi-Fi summaries: every stylus on a turntable. The hi-fi is
+    /// asked for the turntables' names only when several are on.
+    func stylusSummary() async throws -> StylusSummary {
+        guard let inventory = try await stylusInventoryIfAny() else {
+            return StylusSummary(mounted: [try await stylusState().mountedEntry].compactMap { $0 }, equipment: nil, hasOthers: false)
+        }
+        let mounted = inventory.allMounted
+        return StylusSummary(mounted: mounted, equipment: mounted.count > 1 ? try? await rigEquipment() : nil,
+                             hasOthers: !inventory.others.isEmpty)
     }
 
     func stylusCatalog() async throws -> [StylusCatalogItem] {
@@ -594,6 +596,16 @@ struct CatalogService {
         try await api.get("/catalog/styli")
     }
 
+    /// Nil on a board a release behind, which has no inventory (404). Any other
+    /// failure is not one, and throws.
+    func stylusInventoryIfAny() async throws -> StylusInventory? {
+        do {
+            return try await stylusInventory()
+        } catch let APIError.http(status, _) where status == 404 {
+            return nil
+        }
+    }
+
     func registerStylus(_ req: StylusRegisterRequest) async throws -> StylusWriteAnswer {
         try await stylusWrite("/catalog/styli", "POST", req)
     }
@@ -606,13 +618,15 @@ struct CatalogService {
         try await stylusWrite("/catalog/styli/\(id)", "DELETE", Optional<Empty>.none)
     }
 
-    /// `mount`, `unmount`, `retire` or `unretire`; `at` nil is now.
-    func stylusAction(id: Int64, _ action: StylusAction, at: Date? = nil) async throws -> StylusWriteAnswer {
-        try await stylusWrite("/catalog/styli/\(id)/\(action.rawValue)", "POST", StylusAtRequest(at: at.map(Format.wire)))
+    /// `mount`, `unmount`, `retire` or `unretire`; `at` nil is now. `turntable`
+    /// is for a mount: nil is the one in use.
+    func stylusAction(id: Int64, _ action: StylusAction, at: Date? = nil, turntable: String? = nil) async throws -> StylusWriteAnswer {
+        try await stylusWrite("/catalog/styli/\(id)/\(action.rawValue)", "POST",
+                              StylusAtRequest(at: at.map(Format.wire), turntableId: turntable))
     }
 
-    func addStylusMount(id: Int64, from: Date, to: Date) async throws -> StylusWriteAnswer {
-        try await stylusWrite("/catalog/styli/\(id)/mounts", "POST", StylusPeriodRequest(from: from, to: to))
+    func addStylusMount(id: Int64, _ req: StylusPeriodRequest) async throws -> StylusWriteAnswer {
+        try await stylusWrite("/catalog/styli/\(id)/mounts", "POST", req)
     }
 
     func editStylusMount(id: Int64, mountId: Int64, _ req: StylusPeriodRequest) async throws -> StylusWriteAnswer {
@@ -621,6 +635,24 @@ struct CatalogService {
 
     func deleteStylusMount(id: Int64, mountId: Int64) async throws -> StylusWriteAnswer {
         try await stylusWrite("/catalog/styli/\(id)/mounts/\(mountId)", "DELETE", Optional<Empty>.none)
+    }
+
+    /// Which turntable the vinyl heard played on. A board a release behind
+    /// has no such list, and can't name turntables either.
+    func stylusListenings() async throws -> [StylusListening] {
+        try await api.get("/catalog/styli/listenings", as: StylusListeningList.self).items
+    }
+
+    /// The owner's answer to it; the list after it.
+    func answerStylusListening(_ answer: StylusListeningAnswer) async throws -> [StylusListening] {
+        let list: StylusListeningList = try await api.post("/catalog/styli/listenings", body: answer)
+        return list.items
+    }
+
+    /// The styli by turntable; nil from a board that can't name turntables, or with no answer.
+    func turntableStyli() async -> StylusInventory? {
+        guard (try? await stylusListenings()) != nil else { return nil }
+        return try? await stylusInventory()
     }
 
     /// Takes back the write the undo came from; the answer is the inventory as it was.

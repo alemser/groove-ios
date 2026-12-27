@@ -17,10 +17,16 @@ struct HiFiView: View {
         NavigationStack {
             Form {
                 Section {
-                    NavigationLink {
-                        StylusView()
-                    } label: {
-                        StylusCard(summary: stylus, unavailable: stylusUnavailable)
+                    if let stylus, !stylus.mounted.isEmpty {
+                        ForEach(stylus.mounted) { entry in
+                            NavigationLink { StylusView() } label: {
+                                StylusCard(entry: entry, turntable: stylus.turntableLine(entry))
+                            }
+                        }
+                    } else {
+                        NavigationLink { StylusView() } label: {
+                            StylusNoCardRow(summary: stylus, unavailable: stylusUnavailable)
+                        }
                     }
                 } header: {
                     Text("Stylus")
@@ -61,7 +67,7 @@ struct HiFiView: View {
     private func loadStylus() async {
         guard settings.isConfigured else { return }
         do {
-            stylus = try await CatalogService(settings: settings).stylusSummary(keeping: stylus)
+            stylus = try await CatalogService(settings: settings).stylusSummary()
             stylusUnavailable = false
         } catch {
             stylusUnavailable = stylus == nil
@@ -69,33 +75,46 @@ struct HiFiView: View {
     }
 }
 
-/// The stylus at a glance: the life left ring, the stylus, its life left and
-/// its condition. With styli registered but none on the turntable, that no
-/// stylus is on; before any is set up, an invitation to add one.
+/// A stylus at a glance: the life left ring, which turntable it is on (nil:
+/// it is the only one on), the stylus, its life left and its condition.
 private struct StylusCard: View {
+    let entry: StylusEntry
+    let turntable: String?
+
+    var body: some View {
+        let m = entry.metrics
+        HStack(spacing: 16) {
+            LifeLeftRing(metrics: m, compact: true)
+                .frame(width: 76, height: 76)
+            VStack(alignment: .leading, spacing: 4) {
+                if let turntable {
+                    Text(turntable)
+                        .font(.caption)
+                        .foregroundStyle(Brand.muted)
+                }
+                Text(entry.profile.displayName)
+                    .font(.headline)
+                    .foregroundStyle(Brand.text)
+                Text("\(Format.hours(m.remainingHours, fractionDigits: 0)) left of \(entry.profile.lifetimeHours.formatted()) h")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(Brand.muted)
+                Text(m.state.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(m.state.color)
+            }
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+/// With no stylus on: that none is, with styli registered; before any is set
+/// up, an invitation to add one.
+private struct StylusNoCardRow: View {
     let summary: StylusSummary?
     let unavailable: Bool
 
     var body: some View {
-        if let summary, let profile = summary.state.profile {
-            let m = summary.state.metrics
-            HStack(spacing: 16) {
-                LifeLeftRing(metrics: m, compact: true)
-                    .frame(width: 76, height: 76)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(profile.displayName)
-                        .font(.headline)
-                        .foregroundStyle(Brand.text)
-                    Text("\(Format.hours(m.remainingHours, fractionDigits: 0)) left of \(profile.lifetimeHours.formatted()) h")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(Brand.muted)
-                    Text(m.state.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(m.state.color)
-                }
-            }
-            .padding(.vertical, 8)
-        } else if summary?.noneOn == true {
+        if summary?.noneOn == true {
             StylusNoneOnRow()
         } else if summary != nil {
             IconRow(

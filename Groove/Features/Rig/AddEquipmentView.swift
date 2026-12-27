@@ -65,7 +65,7 @@ struct AddEquipmentView: View {
                     }
                 }
 
-                ConnectedToSection(inputs: model.amplifierInputs, ticked: $ticked)
+                ConnectedToSection(inputs: model.amplifierInputs, ticked: $ticked, isTurntable: selected?.physicalFormat == RigEquipmentItem.turntableFormat)
             }
             .scrollContentBackground(.hidden)
             .grooveScreenBackground()

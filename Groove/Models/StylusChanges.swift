@@ -52,14 +52,27 @@ enum StylusCandidate {
         case .new(let n): Format.hours(n.hours)
         }
     }
+
+    /// Nil for one not registered yet.
+    var stylusID: Int64? {
+        if case .existing(let e) = self { return e.id }
+        return nil
+    }
+
+    /// The turntable it is on now.
+    var turntableId: String? {
+        if case .existing(let e) = self { return e.turntableId }
+        return nil
+    }
 }
 
 /// A change to the styli the owner confirms first: one builder for every
 /// confirmation and for the result told after it (`doneMessage`).
 enum StylusChange: Identifiable {
-    /// `replacing`: the stylus on the turntable now, which comes off.
-    case putOn(StylusCandidate, replacing: StylusEntry?)
-    case takeOff(StylusEntry)
+    /// `replacing`: the stylus on that turntable now, which comes off.
+    /// `leaving`: the turntable the one going on comes from, if it is on one.
+    case putOn(StylusCandidate, replacing: StylusEntry?, on: StylusPlace = StylusPlace(), leaving: StylusPlace? = nil)
+    case takeOff(StylusEntry, from: StylusPlace = StylusPlace())
     case wearOut(StylusEntry)
     case bringBack(StylusEntry)
     /// Vinyl heard with no stylus on, given to the stylus that was on.
@@ -68,7 +81,10 @@ enum StylusChange: Identifiable {
     case removePeriod(StylusMountPeriod, of: StylusEntry)
 
     static let undone = "Undone."
-    static let noStylusFromNow = "Records you play from then on count for no stylus until you put one on."
+    static let noStylusFromNow = noStylus(from: StylusPlace())
+    private static func noStylus(from place: StylusPlace) -> String {
+        "\(place.recordsFromThen) count for no stylus until you put one on."
+    }
     static let stopsCounting = "It stops counting and leaves the list of styli you can put on. You can bring it back later."
 
     /// A sheet's identity: one change of each wording is on screen at a time.
@@ -76,20 +92,21 @@ enum StylusChange: Identifiable {
 
     var confirmation: StylusConfirmation {
         switch self {
-        case let .putOn(b, a):
+        case let .putOn(b, a, place, leaving):
             var bullets: [String] = []
             if let a { bullets.append(Self.putAway(a)) }
-            bullets.append("Records you play from then on count for the \(b.sentenceName) (now \(b.hoursLabel)).")
+            if let leaving { bullets.append("The \(b.sentenceName) leaves \(leaving.words), which has no stylus then.") }
+            bullets.append("\(place.recordsFromThen) count for the \(b.sentenceName) (now \(b.hoursLabel)).")
             return StylusConfirmation(
-                title: "Put the \(b.sentenceName) on the turntable?",
+                title: "Put the \(b.sentenceName) on \(place.words)?",
                 bullets: bullets,
                 whenQuestion: a == nil ? "When did you put it on?" : "When did you swap them?",
-                confirm: a == nil ? "Put it on the turntable" : "Swap stylus"
+                confirm: a == nil ? "Put it on \(place.words)" : "Swap stylus"
             )
-        case let .takeOff(a):
+        case let .takeOff(a, place):
             return StylusConfirmation(
-                title: "Take the \(a.profile.sentenceName) off the turntable?",
-                bullets: [Self.putAway(a), Self.noStylusFromNow],
+                title: "Take the \(a.profile.sentenceName) off \(place.words)?",
+                bullets: [Self.putAway(a), Self.noStylus(from: place)],
                 whenQuestion: "When did you take it off?",
                 confirm: "Take it off"
             )
@@ -144,10 +161,10 @@ enum StylusChange: Identifiable {
     func doneMessage(after inventory: StylusInventory) -> String? {
         func hours(_ e: StylusEntry) -> String { inventory.entry(e.id)?.hoursLabel ?? e.hoursLabel }
         switch self {
-        case let .putOn(b, a):
-            guard let a else { return "The \(b.sentenceName) is on the turntable." }
-            return "The \(b.sentenceName) is on. The \(a.profile.sentenceName) was put away with its \(hours(a))."
-        case let .takeOff(a):
+        case let .putOn(b, a, place, _):
+            guard let a else { return "The \(b.sentenceName) is on \(place.words)." }
+            return "The \(b.sentenceName) is on\(place.isNamed ? " \(place.words)" : ""). The \(a.profile.sentenceName) was put away with its \(hours(a))."
+        case let .takeOff(a, _):
             return "The \(a.profile.sentenceName) was put away with its \(hours(a))."
         case let .wearOut(x):
             return "The \(x.profile.sentenceName) is marked as worn out."
@@ -165,6 +182,7 @@ enum StylusChange: Identifiable {
     /// A new stylus kept off the turntable, written without a confirmation.
     static func added(_ new: StylusNewStylus) -> String { "The \(new.sentenceName) was added to your styli." }
     static func periodAdded(to x: StylusEntry) -> String { "A period was added to the \(x.profile.sentenceName)'s history." }
+    static func placed(_ x: StylusEntry, on label: String) -> String { "The \(x.profile.sentenceName) is on the \(label)." }
     static func periodSaved(of x: StylusEntry) -> String { "The \(x.profile.sentenceName)'s period was saved." }
 
     private static func putAway(_ a: StylusEntry) -> String {

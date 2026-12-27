@@ -48,9 +48,16 @@ struct StylusSheet<Content: View>: View {
 /// stylus's hours, when it happened (just now, or earlier), and the action in
 /// words. Nothing changes until that button is tapped.
 struct StylusConfirmSheet: View {
-    let change: StylusChange
+    /// As it was when the sheet opened: the write it makes changes the styli
+    /// it was built from while the sheet is still closing.
+    @State private var change: StylusChange
     /// `at` is nil for just now.
-    let run: (_ at: Date?) async -> Bool
+    let run: (_ change: StylusChange, _ at: Date?) async -> Bool
+
+    init(change: StylusChange, run: @escaping (_ change: StylusChange, _ at: Date?) async -> Bool) {
+        _change = State(initialValue: change)
+        self.run = run
+    }
 
     @Environment(\.dismiss) private var dismiss
     @State private var earlier = false
@@ -88,7 +95,7 @@ struct StylusConfirmSheet: View {
                     isSaving = true
                     Task {
                         defer { isSaving = false }
-                        if await run(earlier ? at : nil) { dismiss() }
+                        if await run(change, earlier ? at : nil) { dismiss() }
                     }
                 } label: {
                     HStack {
@@ -127,8 +134,12 @@ struct StylusPeriodSheet: View {
     /// Nil: the period is open, the stylus still on.
     let to: Date?
     var requiresChange = false
-    let save: (_ from: Date, _ to: Date?) async -> Bool
+    /// The turntable it was on, asked when the hi-fi has turntables.
+    let turntables: StylusTurntables
+    let turntable: String?
+    let save: (_ from: Date, _ to: Date?, _ turntable: String?) async -> Bool
 
+    @State private var turntableValue: String?
     @State private var fromValue = Date()
     @State private var toValue = Date()
 
@@ -136,7 +147,7 @@ struct StylusPeriodSheet: View {
         StylusSheet(
             title: title,
             canSave: (to == nil || toValue > fromValue) && (!requiresChange || changed),
-            save: { await save(fromValue, to == nil ? nil : toValue) }
+            save: { await save(fromValue, to == nil ? nil : toValue, turntableValue) }
         ) {
             Section {
                 DatePicker("On", selection: $fromValue, in: ...Date(), displayedComponents: [.date, .hourAndMinute])
@@ -145,6 +156,9 @@ struct StylusPeriodSheet: View {
                 } else {
                     LabeledContent("Off", value: "Still on")
                 }
+                if !turntables.all.isEmpty || turntable != nil {
+                    StylusTurntablePicker(turntables: turntables, selection: $turntableValue, none: "Not said")
+                }
             } footer: {
                 Text("Times are when the stylus went on and came off the turntable. Records heard in that period count for it.")
                     .foregroundStyle(Brand.muted)
@@ -152,10 +166,11 @@ struct StylusPeriodSheet: View {
         }
         .presentationDetents([.medium, .large])
         .onAppear {
+            turntableValue = turntable
             fromValue = from
             toValue = to ?? Date()
         }
     }
 
-    private var changed: Bool { fromValue != from || (to.map { toValue != $0 } ?? false) }
+    private var changed: Bool { turntableValue != turntable || fromValue != from || (to.map { toValue != $0 } ?? false) }
 }
