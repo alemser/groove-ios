@@ -51,7 +51,6 @@ struct AmplifierConfigView: View {
     /// A copy just made, until its owner says whether to use it.
     @State private var copyToUse: RigStoredAmplifierProfile?
     @State private var confirmUseCopy = false
-    @State private var duplicateName = ""
     @State private var confirmReset = false
     @State private var exportDocument: AmplifierProfileDocument?
     @State private var showExporter = false
@@ -85,8 +84,19 @@ struct AmplifierConfigView: View {
             }
         }
         // The question waits for the sheet to close: SwiftUI shows one at a time.
-        .sheet(isPresented: $showDuplicateSheet, onDismiss: { confirmUseCopy = copyToUse != nil }) { duplicateSheet }
-        .sheet(isPresented: $showNewSheet) {
+        .sheet(isPresented: $showDuplicateSheet, onDismiss: { confirmUseCopy = copyToUse != nil }) {
+            if let source = selectedProfile {
+                DuplicateProfileView(name: "\(source.name) (copy)") { name in
+                    if let id = await model.duplicateProfile(source, name: name) {
+                        selectedProfileId = id
+                        copyToUse = model.profiles.first { $0.id == id }
+                    }
+                    showDuplicateSheet = false
+                }
+            }
+        }
+        // Reloads when cancelled too: the amplifier may be saved though switching to it failed.
+        .sheet(isPresented: $showNewSheet, onDismiss: { Task { await model.load() } }) {
             NewAmplifierView(model: model) { id in
                 selectedProfileId = id
                 showNewSheet = false
@@ -337,7 +347,6 @@ struct AmplifierConfigView: View {
     private var profileMenu: some View {
         Menu {
             Button {
-                duplicateName = "\(selectedProfile?.name ?? "Amplifier") (copy)"
                 showDuplicateSheet = true
             } label: {
                 Label("Duplicate Profile…", systemImage: "plus.square.on.square")
@@ -377,40 +386,6 @@ struct AmplifierConfigView: View {
             }
         } label: {
             Label("Profile Actions", systemImage: "ellipsis.circle")
-        }
-    }
-
-    private var duplicateSheet: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Profile Name", text: $duplicateName)
-                } footer: {
-                    Text("The copy keeps this profile's learned remote codes and equipment wiring.")
-                        .foregroundStyle(Brand.muted)
-                }
-            }
-            .navigationTitle("Duplicate Profile")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { showDuplicateSheet = false }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Duplicate") {
-                        Task {
-                            guard let source = selectedProfile else { return }
-                            let name = duplicateName.trimmingCharacters(in: .whitespaces)
-                            if let id = await model.duplicateProfile(source, name: name) {
-                                selectedProfileId = id
-                                copyToUse = model.profiles.first { $0.id == id }
-                            }
-                            showDuplicateSheet = false
-                        }
-                    }
-                    .disabled(duplicateName.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            }
         }
     }
 
@@ -474,6 +449,42 @@ struct AmplifierConfigView: View {
             await model.importProfile(doc)
         } catch {
             messages.error("Couldn't read that profile file.")
+        }
+    }
+}
+
+/// Names a copy of an amplifier profile. Its name is its own state: held by
+/// the screen underneath, the sheet opened with the name it had before and
+/// Duplicate stayed disabled until the name was edited.
+private struct DuplicateProfileView: View {
+    @State var name: String
+    let onDuplicate: (String) async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Profile Name", text: $name)
+                } footer: {
+                    Text("The copy keeps this profile's learned remote codes and equipment wiring.")
+                        .foregroundStyle(Brand.muted)
+                }
+            }
+            .navigationTitle("Duplicate Profile")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Duplicate") {
+                        Task { await onDuplicate(name.nonEmpty ?? "") }
+                    }
+                    .disabled(name.nonEmpty == nil)
+                }
+            }
         }
     }
 }

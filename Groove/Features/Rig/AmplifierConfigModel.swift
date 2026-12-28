@@ -34,7 +34,7 @@ final class AmplifierConfigModel {
 
     /// A change to the amplifier setup, then a reload; true when it went through.
     @discardableResult
-    private func mutate(_ action: @escaping (CatalogService) async throws -> Void) async -> Bool {
+    private func mutate(_ action: @escaping @MainActor (CatalogService) async throws -> Void) async -> Bool {
         guard let settings, let messages else { return false }
         return await messages.attempt {
             try await action(CatalogService(settings: settings))
@@ -96,20 +96,26 @@ final class AmplifierConfigModel {
         await mutate { try await $0.rigRemoveAmplifier() }
     }
 
-    /// Adds an amplifier and makes it the one in use, since inputs and buttons
-    /// are set up on that one; then `onAdded`. Repeating it is safe: the same
-    /// id saves the same profile.
-    func addAmplifier(_ request: RigProfileCreateRequest, onAdded: @escaping @MainActor () async -> Void) async {
-        await mutate {
-            try await $0.rigCreateProfile(request)
-            try await $0.rigActivateProfile(id: request.id)
-            await onAdded()
+    /// Adds the amplifier `build` makes, given the ids taken now, and makes it
+    /// the one in use, since inputs and buttons are set up on that one; then
+    /// `onAdded`, with its id.
+    func addAmplifier(
+        _ build: @escaping @MainActor ([String]) -> RigProfileCreateRequest?,
+        onAdded: @escaping @MainActor (String) async -> Void
+    ) async {
+        await mutate { service in
+            await self.load()
+            guard let request = build(self.profiles.map(\.id)) else { return }
+            try await service.rigCreateProfile(request)
+            try await service.rigActivateProfile(id: request.id)
+            await onAdded(request.id)
         }
     }
 
     /// Copies `source` under a new name, with its learned IR codes and
     /// equipment wiring. Returns the new profile's id on success.
     func duplicateProfile(_ source: RigStoredAmplifierProfile, name: String) async -> String? {
+        await load() // another client may have added a profile since
         let id = uniqueSlug(name, fallback: "profile") { id in profiles.contains { $0.id == id } }
         let request = RigProfileCreateRequest(id: id, name: name, config: source.config, copyCodesFrom: source.id)
         let done = await mutate { _ = try await $0.rigCreateProfile(request) }

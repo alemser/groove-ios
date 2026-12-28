@@ -13,11 +13,13 @@ struct NewAmplifierView: View {
     @State private var inputMode = RigInputMode.direct
     @State private var inputNames = [""]
     @State private var isSaving = false
+    /// The id this form saved: trying again after a failure saves the same profile.
+    @State private var savedId: String?
 
-    private var request: RigProfileCreateRequest? {
+    private func request(takenIds: [String]) -> RigProfileCreateRequest? {
         RigProfileCreateRequest(
             maker: maker, model: deviceModel, inputMode: inputMode,
-            inputNames: inputNames, takenIds: model.profiles.map(\.id)
+            inputNames: inputNames, takenIds: takenIds.filter { $0 != savedId }
         )
     }
 
@@ -62,17 +64,20 @@ struct NewAmplifierView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") { Task { await save() } }
-                        .disabled(isSaving || request == nil)
+                        .disabled(isSaving || request(takenIds: []) == nil)
                 }
             }
         }
     }
 
     private func save() async {
-        guard let request else { return }
         isSaving = true
         defer { isSaving = false }
-        await model.addAmplifier(request) { await onAdded(request.id) }
+        await model.addAmplifier({ taken in
+            let made = request(takenIds: taken)
+            savedId = made?.id
+            return made
+        }, onAdded: onAdded)
     }
 }
 
