@@ -73,7 +73,15 @@ struct DisplayScene: Equatable {
             source = stream == .bluetooth ? .bluetooth : .airPlay
             chips = Self.streamChips(source, format)
         }
-        if track.isRecognizing {
+        if track.isChanging {
+            // The panel while a skip changes the track: the record,
+            // "Identifying", no clock.
+            title = track.title
+            artist = track.artist
+            album = track.album
+            artworkUrl = track.artworkUrl
+            corner = Self.identifyingCorner
+        } else if track.isRecognizing {
             // The panel on a record it has not named yet: no text, no chips.
             title = Self.noTitle
             corner = Self.matchingCorner

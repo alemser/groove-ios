@@ -84,10 +84,10 @@ final class CatalogSessionModel {
 
     private func pollStatus(_ service: CatalogService) async {
         guard let status = try? await service.status() else { return }
-        let pb = status.playback
-        if pb.active { everActive = true }
+        if status.playback.active { everActive = true }
 
-        guard pb.active else {
+        // A skip reads as between tracks until the next name.
+        guard let pb = status.namedPlayback else {
             livePlayback = nil
             if !everActive {
                 tracklist = []

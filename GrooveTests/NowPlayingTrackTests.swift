@@ -54,6 +54,47 @@ final class NowPlayingTrackTests: XCTestCase {
         XCTAssertNil(t.artist)
     }
 
+    /// A "next" on the turntable: `/status` still describes the track it left,
+    /// with `track_changing`, then a capture nothing named, for as long as the
+    /// arm takes. No screen shows the old title or its clock meanwhile.
+    func testAnnouncedSkipTakesTheTitleDown() throws {
+        let model = NowPlayingModel()
+        let start = Date()
+        let left = #""title": "Synchronicity I", "artist": "The Police", "album": "Synchronicity", "track_id": 387, "artwork_url": "/a.jpg", "media_format": "vinyl", "track_position": "A1", "position_ms": 34000, "duration_ms": 203000"#
+        func apply(_ json: String, after seconds: TimeInterval) throws {
+            model.apply(try APIClient.decoder.decode(CatalogStatus.self, from: Data(json.utf8)), at: start.addingTimeInterval(seconds))
+        }
+        try apply("{\"playback\": {\"active\": true, \(left)}}", after: 0)
+        XCTAssertEqual(model.track?.title, "Synchronicity I")
+
+        for (seconds, json) in [
+            (2.0, "{\"track_changing\": true, \"playback\": {\"active\": true, \(left)}}"),
+            (50.0, #"{"track_changing": true, "playback": {"active": false}}"#),
+        ] {
+            try apply(json, after: seconds)
+            let t = try XCTUnwrap(model.track, "\(seconds) s")
+            XCTAssertEqual(t.title, "Changing track…")
+            XCTAssertEqual(t.artist, "The Police")
+            XCTAssertEqual(t.artworkUrl, "/a.jpg")
+            XCTAssertTrue(t.isRecognizing)
+            XCTAssertNil(t.trackId, "nothing in the library to open")
+            XCTAssertNil(t.durationMs)
+            XCTAssertNil(model.interpolatedPositionMs(at: Date()))
+            XCTAssertEqual(model.summary?.title, "Changing track…")
+            XCTAssertEqual(model.summary?.subtitle, "The Police")
+            XCTAssertNil(model.status?.namedPlayback)
+            let scene = DisplayScene(t)
+            XCTAssertEqual(scene.title, "Changing track…")
+            XCTAssertEqual(scene.corner, "Identifying")
+            XCTAssertEqual(scene.source, .vinyl)
+            XCTAssertEqual(scene.chips, [])
+        }
+
+        try apply(#"{"playback": {"active": true, "title": "Mother", "artist": "The Police", "position_ms": 6000, "duration_ms": 184000}}"#, after: 55)
+        XCTAssertEqual(model.track?.title, "Mother")
+        XCTAssertEqual(model.status?.namedPlayback?.title, "Mother")
+    }
+
     func testNothingPlayingHasNoTrack() throws {
         XCTAssertNil(try track(#"{"playback": {"active": false, "title": "Cluster One"}}"#))
     }

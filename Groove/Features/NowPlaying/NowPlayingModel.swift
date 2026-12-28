@@ -40,6 +40,22 @@ struct NowPlayingTrack {
     /// "Title by Artist" for the cover's accessibility label, from what is
     /// known: empty while nothing is named.
     var artworkLabel: String
+    /// A skip left the track before this one, and what plays now has no name yet.
+    private(set) var isChanging = false
+
+    /// What a skip leaves of this track: the record, without the title,
+    /// position and clock of the track.
+    var leftBySkip: NowPlayingTrack {
+        var t = self
+        t.artworkLabel = ""
+        t.title = Self.changingTitle
+        t.isRecognizing = true
+        t.durationMs = nil
+        if case let .record(mediaFormat, _) = kind { t.kind = .record(mediaFormat: mediaFormat, trackPosition: nil) }
+        t.trackId = nil
+        t.isChanging = true
+        return t
+    }
 
     init(_ s: StreamingPlayback) {
         artworkLabel = Self.label(s.title, s.artist)
@@ -70,6 +86,10 @@ struct NowPlayingTrack {
     static let recognizingTitle = "Recognizing…"
     static let recognizingDetail = "Matching the record — a few seconds"
 
+    /// The title from a skip on the equipment until what plays has a name; the
+    /// panel's words.
+    static let changingTitle = "Changing track…"
+
     private static func label(_ title: String?, _ artist: String?) -> String {
         [title?.nonEmpty, artist?.nonEmpty].compactMap { $0 }.joined(separator: " by ")
     }
@@ -98,13 +118,19 @@ final class NowPlayingModel {
     /// The last record track named while it played, and its position at that
     /// answer. Between tracks groove-display keeps it on screen, its bar
     /// frozen (`assemble` `applyTrackEcho`, `fbui` `progress`); Now Playing
-    /// in focus does too. Gone once the record has stopped.
+    /// in focus does too. Gone once the record has stopped; a skip keeps it
+    /// for as long as the arm takes.
     struct HeldRecord {
         var track: NowPlayingTrack
         var positionMs: Int64?
     }
 
     private(set) var heldRecord: HeldRecord?
+
+    /// The record a skip is changing the track of, until the next name.
+    private var changingTrack: NowPlayingTrack? {
+        status?.trackChanging == true ? heldRecord?.track.leftBySkip : nil
+    }
 
     private var poller: Poller?
 
@@ -137,6 +163,9 @@ final class NowPlayingModel {
                 isRecognizing: false
             )
         }
+        if let t = changingTrack {
+            return NowPlayingSummary(artworkUrl: t.artworkUrl, title: t.title, subtitle: t.artist ?? "", isRecognizing: true)
+        }
         guard let pb = status?.playback, pb.active || isLikelyTransitioning() else { return nil }
         let recognizing = pb.isRecognizing || isLikelyTransitioning()
         return NowPlayingSummary(
@@ -148,9 +177,10 @@ final class NowPlayingModel {
     }
 
     /// What the full Now Playing shows: the stream, else the record while it
-    /// plays, else nil (between tracks, or nothing playing).
+    /// plays or changes track, else nil (between tracks, or nothing playing).
     var track: NowPlayingTrack? {
         if let s = streaming { return NowPlayingTrack(s) }
+        if let t = changingTrack { return t }
         guard let pb = status?.playback, pb.active else { return nil }
         return NowPlayingTrack(pb)
     }
@@ -192,7 +222,7 @@ final class NowPlayingModel {
         if next.playback.active { lastActiveAt = now }
         if next.playback.active, !next.playback.isRecognizing {
             heldRecord = HeldRecord(track: NowPlayingTrack(next.playback), positionMs: next.playback.positionMs)
-        } else if !next.playback.active, !isLikelyTransitioning(at: now) {
+        } else if !next.playback.active, next.trackChanging != true, !isLikelyTransitioning(at: now) {
             heldRecord = nil
         }
     }
@@ -281,13 +311,15 @@ final class NowPlayingModel {
     }
 
     /// Interpolated position in ms at `now` — of the stream when one plays,
-    /// else of the record — clamped to the track length.
+    /// else of the record — clamped to the track length; none while its track
+    /// changes.
     func interpolatedPositionMs(at now: Date) -> Int64? {
         let base: Int64?
         let duration: Int64?
         if let s = streaming {
             (base, duration) = (s.positionMs, s.durationMs)
         } else {
+            guard changingTrack == nil else { return nil }
             guard let pb = status?.playback, pb.active else { return status?.playback.positionMs }
             (base, duration) = (pb.positionMs, pb.durationMs)
         }
