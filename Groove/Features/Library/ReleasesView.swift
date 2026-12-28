@@ -249,8 +249,8 @@ struct ReleasesView: View {
     private var grid: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                if let pb = nowPlaying.status?.playback, pb.active {
-                    nowPlayingBanner(pb)
+                if let pb = nowPlaying.record {
+                    nowPlayingBanner(pb, isChanging: nowPlaying.isChangingTrack)
                 }
 
                 LibraryEditionBanner()
@@ -400,15 +400,16 @@ struct ReleasesView: View {
         return playing.matches(source: release.source, releaseId: release.releaseId)
     }
 
-    private func nowPlayingBanner(_ pb: Playback) -> some View {
-        Button {
+    private func nowPlayingBanner(_ pb: Playback, isChanging: Bool) -> some View {
+        let title = isChanging ? NowPlayingTrack.changingTitle : pb.title?.nonEmpty
+        return Button {
             navigation.openNowPlaying()
         } label: {
             HStack(spacing: 12) {
                 Artwork(raw: pb.artworkUrl, cornerRadius: 10)
                     .frame(width: 56, height: 56)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(pb.title?.nonEmpty ?? "Now Playing")
+                    Text(title ?? "Now Playing")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Brand.text)
                         .lineLimit(1)
@@ -431,7 +432,7 @@ struct ReleasesView: View {
             )
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Now playing: \(pb.title?.nonEmpty ?? "Unknown title"), \(pb.artist?.nonEmpty ?? "unknown artist")")
+        .accessibilityLabel("Now playing: \(title ?? "Unknown title"), \(pb.artist?.nonEmpty ?? "unknown artist")")
     }
 
     private var associationsBanner: some View {

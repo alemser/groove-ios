@@ -14,6 +14,9 @@ MOCK_EDITION_QUESTION=1 opens a "which pressing is playing?" question on
 /status, offering two of the library's releases (rel-0 and rel-3); choosing or
 dismissing closes it.
 
+MOCK_TRACK_CHANGING=1 puts track_changing on /status: the equipment was told to
+go to another track, and what plays now has no name yet.
+
 MOCK_EDITION_NOTICE=1 puts an edition_notice on /status: the board chose the
 vinyl of those two by itself. Choosing the other or keeping it takes the
 notice away.
@@ -82,6 +85,8 @@ from urllib.parse import urlparse, parse_qs
 BOARD_NAME = ""
 EDITION_QUESTION_OPEN = os.environ.get("MOCK_EDITION_QUESTION") == "1"
 EDITION_NOTICE_STANDS = os.environ.get("MOCK_EDITION_NOTICE") == "1"
+# A skip on the equipment left the track in playback, and the next has no name yet.
+TRACK_CHANGING = os.environ.get("MOCK_TRACK_CHANGING") == "1"
 # The record the owner said goes on next (groove-identity next_record), or None.
 NEXT_RECORD = None
 RIG_URL = os.environ.get("RIG_URL", "").rstrip("/")
@@ -792,6 +797,8 @@ class H(http.server.BaseHTTPRequestHandler):
                 status["edition_notice"] = edition_notice()
             if NEXT_RECORD:
                 status["next_record"] = NEXT_RECORD
+            if TRACK_CHANGING:
+                status["track_changing"] = True
             return self._json(status)
         if path=="/catalog/plays":
             return self._json({"items":[play(i) for i in range(24)],"page":1,"limit":50,"total":24,"total_pages":1})
