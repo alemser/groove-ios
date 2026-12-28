@@ -99,6 +99,21 @@ final class NowPlayingTrackTests: XCTestCase {
         XCTAssertEqual(model.status?.namedPlayback?.title, "Mother")
     }
 
+    /// The notice runs out with the capture just closed: "between tracks"
+    /// has nothing to keep, for the track it would keep was left.
+    func testAChangeThatEndsWithNoNameBringsNothingBack() throws {
+        let model = NowPlayingModel()
+        let start = Date()
+        for (seconds, json) in [
+            (0.0, #"{"playback": {"active": true, "title": "Open", "artist": "The Cure", "position_ms": 25000}}"#),
+            (50.0, #"{"track_changing": true, "playback": {"active": true, "title": "Open", "artist": "The Cure", "position_ms": 75000}}"#),
+            (60.0, #"{"playback": {"active": false}}"#),
+        ] {
+            model.apply(try APIClient.decoder.decode(CatalogStatus.self, from: Data(json.utf8)), at: start.addingTimeInterval(seconds))
+        }
+        XCTAssertNil(model.heldRecord)
+    }
+
     func testNothingPlayingHasNoTrack() throws {
         XCTAssertNil(try track(#"{"playback": {"active": false, "title": "Cluster One"}}"#))
     }

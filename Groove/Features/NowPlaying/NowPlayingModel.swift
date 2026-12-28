@@ -225,6 +225,8 @@ final class NowPlayingModel {
 
     /// Takes the catalog's answer, received at `now`.
     func apply(_ next: CatalogStatus, at now: Date = Date()) {
+        // A skip left the held record's track: a change that ends takes it away, named or not.
+        if isChangingTrack, next.trackChanging != true { heldRecord = nil }
         status = next
         positionAnchoredAt = now
         if next.playback.active { lastActiveAt = now }
