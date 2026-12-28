@@ -249,8 +249,8 @@ struct ReleasesView: View {
     private var grid: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                if let pb = nowPlaying.status?.playback, pb.active {
-                    nowPlayingBanner(pb, isChanging: nowPlaying.track?.isChanging == true)
+                if let pb = nowPlaying.record {
+                    nowPlayingBanner(pb, isChanging: nowPlaying.isChangingTrack)
                 }
 
                 LibraryEditionBanner()

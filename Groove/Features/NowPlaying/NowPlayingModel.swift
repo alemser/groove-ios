@@ -118,18 +118,26 @@ final class NowPlayingModel {
     /// The last record track named while it played, and its position at that
     /// answer. Between tracks groove-display keeps it on screen, its bar
     /// frozen (`assemble` `applyTrackEcho`, `fbui` `progress`); Now Playing
-    /// in focus does too. Gone once the record has stopped; a skip keeps it
-    /// for as long as the arm takes.
+    /// in focus does too. Gone once the record has stopped; a skip keeps it,
+    /// as it was, for as long as the arm takes.
     struct HeldRecord {
-        var track: NowPlayingTrack
-        var positionMs: Int64?
+        let playback: Playback
+        var track: NowPlayingTrack { NowPlayingTrack(playback) }
+        var positionMs: Int64? { playback.positionMs }
     }
 
     private(set) var heldRecord: HeldRecord?
 
-    /// The record a skip is changing the track of, until the next name.
-    private var changingTrack: NowPlayingTrack? {
-        status?.trackChanging == true ? heldRecord?.track.leftBySkip : nil
+    /// A skip on the equipment left the track of the record playing, and what
+    /// plays now has no name yet.
+    var isChangingTrack: Bool { status?.trackChanging == true && heldRecord != nil }
+
+    /// The record playing, whatever streams over it. While its track changes,
+    /// the record as the skip left it, also with nothing heard yet.
+    var record: Playback? {
+        if isChangingTrack { return heldRecord?.playback }
+        guard let pb = status?.playback, pb.active else { return nil }
+        return pb
     }
 
     private var poller: Poller?
@@ -163,7 +171,7 @@ final class NowPlayingModel {
                 isRecognizing: false
             )
         }
-        if let t = changingTrack {
+        if isChangingTrack, let t = track {
             return NowPlayingSummary(artworkUrl: t.artworkUrl, title: t.title, subtitle: t.artist ?? "", isRecognizing: true)
         }
         guard let pb = status?.playback, pb.active || isLikelyTransitioning() else { return nil }
@@ -180,15 +188,15 @@ final class NowPlayingModel {
     /// plays or changes track, else nil (between tracks, or nothing playing).
     var track: NowPlayingTrack? {
         if let s = streaming { return NowPlayingTrack(s) }
-        if let t = changingTrack { return t }
-        guard let pb = status?.playback, pb.active else { return nil }
-        return NowPlayingTrack(pb)
+        guard let track = record.map(NowPlayingTrack.init) else { return nil }
+        return isChangingTrack ? track.leftBySkip : track
     }
 
     /// The capture to identify by hand when the record playing is one nothing
-    /// named; nil while a stream plays (it ranks above the record) or the record is known.
+    /// named; nil while a stream plays (it ranks above the record), its track
+    /// changes, or the record is known.
     var unknownRecordEpoch: UInt64? {
-        guard streaming == nil, let pb = status?.playback, pb.isUnknownRecord else { return nil }
+        guard streaming == nil, let pb = status?.namedPlayback, pb.isUnknownRecord else { return nil }
         return pb.epoch
     }
 
@@ -220,8 +228,8 @@ final class NowPlayingModel {
         status = next
         positionAnchoredAt = now
         if next.playback.active { lastActiveAt = now }
-        if next.playback.active, !next.playback.isRecognizing {
-            heldRecord = HeldRecord(track: NowPlayingTrack(next.playback), positionMs: next.playback.positionMs)
+        if next.playback.active, !next.playback.isRecognizing, !isChangingTrack {
+            heldRecord = HeldRecord(playback: next.playback)
         } else if !next.playback.active, next.trackChanging != true, !isLikelyTransitioning(at: now) {
             heldRecord = nil
         }
@@ -319,7 +327,7 @@ final class NowPlayingModel {
         if let s = streaming {
             (base, duration) = (s.positionMs, s.durationMs)
         } else {
-            guard changingTrack == nil else { return nil }
+            guard !isChangingTrack else { return nil }
             guard let pb = status?.playback, pb.active else { return status?.playback.positionMs }
             (base, duration) = (pb.positionMs, pb.durationMs)
         }

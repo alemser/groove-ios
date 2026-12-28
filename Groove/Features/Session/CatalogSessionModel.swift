@@ -19,7 +19,8 @@ final class CatalogSessionModel {
     /// persists across a silence gap once `everActive`, so the head card
     /// doesn't blank out between two sides of the same sitting.
     var lastPlayback: Playback?
-    /// Non-nil only while `playback.active` — drives the progress bar.
+    /// Non-nil only while a record plays under its own name
+    /// (`CatalogStatus.namedPlayback`) — drives the progress bar.
     var livePlayback: Playback?
     var tracklist: [TracklistEntry] = []
     var currentJobId: Int64?

@@ -26,7 +26,7 @@ struct NowPlayingView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .grooveScreenBackground()
                 .toolbar {
-                    if let pb = model.status?.playback, pb.active {
+                    if model.status?.namedPlayback != nil {
                         ToolbarItem(placement: .topBarLeading) {
                             Button {
                                 showInfo = true
@@ -56,8 +56,12 @@ struct NowPlayingView: View {
                         .accessibilityLabel("Close")
                     }
                 }
-                .sheet(isPresented: $showInfo) {
-                    if let pb = model.status?.playback {
+                .sheet(isPresented: Binding(
+                    // Away while a skip changes the track: there is nothing recognized to tell of.
+                    get: { showInfo && model.status?.namedPlayback != nil },
+                    set: { showInfo = $0 }
+                )) {
+                    if let pb = model.status?.namedPlayback {
                         RecognitionInfoSheet(playback: pb)
                     }
                 }

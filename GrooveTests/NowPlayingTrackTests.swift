@@ -70,6 +70,8 @@ final class NowPlayingTrackTests: XCTestCase {
         for (seconds, json) in [
             (2.0, "{\"track_changing\": true, \"playback\": {\"active\": true, \(left)}}"),
             (50.0, #"{"track_changing": true, "playback": {"active": false}}"#),
+            // Heard again, and nothing named it: the board still says it is changing.
+            (52.0, #"{"track_changing": true, "playback": {"active": true, "source": "unknown", "title": "Unknown track", "artist": "The Police", "epoch": 1024}}"#),
         ] {
             try apply(json, after: seconds)
             let t = try XCTUnwrap(model.track, "\(seconds) s")
@@ -83,6 +85,8 @@ final class NowPlayingTrackTests: XCTestCase {
             XCTAssertEqual(model.summary?.title, "Changing track…")
             XCTAssertEqual(model.summary?.subtitle, "The Police")
             XCTAssertNil(model.status?.namedPlayback)
+            XCTAssertNil(model.unknownRecordEpoch, "nothing to name by hand yet")
+            XCTAssertEqual(model.record?.artworkUrl, "/a.jpg", "Library's banner stays, with the record")
             let scene = DisplayScene(t)
             XCTAssertEqual(scene.title, "Changing track…")
             XCTAssertEqual(scene.corner, "Identifying")
