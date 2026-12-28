@@ -800,7 +800,7 @@ struct CatalogService {
     }
 
     @discardableResult
-    func rigDuplicateProfile(_ req: RigProfileDuplicateRequest) async throws -> RigOkResponse {
+    func rigCreateProfile(_ req: RigProfileCreateRequest) async throws -> RigOkResponse {
         try await api.post("/rig/amplifier/profiles", body: req)
     }
 

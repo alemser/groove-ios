@@ -34,7 +34,7 @@ struct AmplifierConfigView: View {
 
     @State private var maker = ""
     @State private var deviceModel = ""
-    @State private var inputMode = "cycle"
+    @State private var inputMode = RigInputMode.cycle
     @State private var warmUpSecs = ""
     @State private var stateProviderUrl = ""
     @State private var controlUrl = ""
@@ -47,6 +47,10 @@ struct AmplifierConfigView: View {
     @State private var selectionSeeded = false
     @State private var confirmRemove = false
     @State private var showDuplicateSheet = false
+    @State private var showNewSheet = false
+    /// A copy just made, until its owner says whether to use it.
+    @State private var copyToUse: RigStoredAmplifierProfile?
+    @State private var confirmUseCopy = false
     @State private var duplicateName = ""
     @State private var confirmReset = false
     @State private var exportDocument: AmplifierProfileDocument?
@@ -80,7 +84,24 @@ struct AmplifierConfigView: View {
                 }
             }
         }
-        .sheet(isPresented: $showDuplicateSheet) { duplicateSheet }
+        // The question waits for the sheet to close: SwiftUI shows one at a time.
+        .sheet(isPresented: $showDuplicateSheet, onDismiss: { confirmUseCopy = copyToUse != nil }) { duplicateSheet }
+        .sheet(isPresented: $showNewSheet) {
+            NewAmplifierView(model: model) { id in
+                selectedProfileId = id
+                showNewSheet = false
+                await reloadRig()
+            }
+        }
+        .alert("Use \(copyToUse?.name ?? "the copy") now?", isPresented: $confirmUseCopy, presenting: copyToUse) { copy in
+            Button("Use It") {
+                copyToUse = nil
+                Task { await activate(copy.id) }
+            }
+            Button("Cancel", role: .cancel) { copyToUse = nil }
+        } message: { _ in
+            Text("Its inputs and buttons can be changed only while it is the amplifier in use. The one you use now keeps its settings.")
+        }
         .confirmationDialog(
             "Reset to factory settings?",
             isPresented: $confirmReset,
@@ -148,10 +169,7 @@ struct AmplifierConfigView: View {
                 Group {
                     TextField("Maker", text: $maker)
                     TextField("Model", text: $deviceModel)
-                    Picker("Input Mode", selection: $inputMode) {
-                        Text("Cycle").tag("cycle")
-                        Text("Direct").tag("direct")
-                    }
+                    InputModePicker(selection: $inputMode)
                 }
                 .disabled(activeDeviceLink != nil)
                 TextField("Warm-up (secs)", text: $warmUpSecs)
@@ -274,18 +292,20 @@ struct AmplifierConfigView: View {
                     Button("Remove Amplifier", role: .destructive) { confirmRemove = true }
                 } else {
                     Button(model.hasAmplifier ? "Activate Profile" : "Use This Amplifier") {
-                        Task {
-                            await model.activate(profileId: selectedProfileId)
-                            await reloadRig()
-                        }
+                        Task { await activate(selectedProfileId) }
                     }
                 }
+            }
+            Button {
+                showNewSheet = true
+            } label: {
+                Label("Add a New Amplifier", systemImage: "plus")
             }
         } footer: {
             Group {
                 if isSelectedProfileActive {
                     if !model.hasAmplifier {
-                        Text("No amplifier set up. Choose yours to tell Oceano its inputs.")
+                        Text("No amplifier set up. Choose yours, or add it if it isn't listed.")
                     }
                 } else if selectedProfileId.isEmpty {
                     Text("Removes the amplifier from the rig. Its settings and learned remote codes are kept, for if you choose it again.")
@@ -297,6 +317,11 @@ struct AmplifierConfigView: View {
             }
             .foregroundStyle(Brand.muted)
         }
+    }
+
+    private func activate(_ profileId: String) async {
+        await model.activate(profileId: profileId)
+        await reloadRig()
     }
 
     /// After the amplifier is set up, switched or removed: the live state
@@ -378,6 +403,7 @@ struct AmplifierConfigView: View {
                             let name = duplicateName.trimmingCharacters(in: .whitespaces)
                             if let id = await model.duplicateProfile(source, name: name) {
                                 selectedProfileId = id
+                                copyToUse = model.profiles.first { $0.id == id }
                             }
                             showDuplicateSheet = false
                         }
@@ -392,7 +418,7 @@ struct AmplifierConfigView: View {
         guard let config else { return }
         maker = config.maker ?? ""
         deviceModel = config.model ?? ""
-        inputMode = config.inputMode ?? "cycle"
+        inputMode = config.inputMode ?? RigInputMode.cycle
         warmUpSecs = config.warmUpSecs.map(String.init) ?? ""
         stateProviderUrl = config.stateProvider?.url ?? ""
         controlUrl = config.stateProvider?.controlUrl ?? ""

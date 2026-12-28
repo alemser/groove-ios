@@ -632,6 +632,15 @@ struct RigCycleConfig: Codable, Hashable {
     var selectionActiveWindowMs: Int?
 }
 
+/// How the amplifier's remote chooses an input: `input_mode` on the wire,
+/// cycle when absent.
+enum RigInputMode {
+    /// It only steps to the next or previous input.
+    static let cycle = "cycle"
+    /// It has a button for each input.
+    static let direct = "direct"
+}
+
 struct RigInputConfig: Codable, Identifiable, Hashable {
     var id: String
     var label: String
@@ -648,6 +657,11 @@ struct RigInputConfig: Codable, Identifiable, Hashable {
         var input = self
         input.recognitionPolicy = policy.rawValue
         return input
+    }
+
+    /// An input the owner adds: shown in the remote, what plays on it saved.
+    static func added(_ label: String, id: String = "") -> RigInputConfig {
+        RigInputConfig(id: id, label: label, visible: true, recognitionPolicy: RigRecognitionPolicy.library.rawValue)
     }
 }
 
@@ -732,15 +746,36 @@ struct RigStoredAmplifierProfile: Codable, Identifiable, Hashable {
     var devicelink: String?
 }
 
-/// `POST /amplifier/profiles` for a duplicate: the source profile's config
-/// under a new id, plus `copyCodesFrom` so the copy keeps the source's
-/// learned IR codes and equipment wiring (same amplifier, same cabling).
-struct RigProfileDuplicateRequest: Encodable {
+/// `POST /amplifier/profiles`: a new profile. `copyCodesFrom` is a duplicate's
+/// source, whose learned IR codes and equipment wiring it keeps (same
+/// amplifier, same cabling); nil for an amplifier added from scratch.
+struct RigProfileCreateRequest: Encodable {
     var id: String
     var name: String
     var origin: String = "custom"
     var config: RigAmplifierConfig
-    var copyCodesFrom: String
+    var copyCodesFrom: String?
+}
+
+extension RigProfileCreateRequest {
+    /// The amplifier its owner typed, under an id not in `takenIds`; nil while
+    /// the maker, the model or every input is missing, which groove-rig
+    /// refuses. Blank input names are left out.
+    init?(maker: String, model: String, inputMode: String, inputNames: [String], takenIds: [String]) {
+        guard let maker = maker.nonEmpty, let model = model.nonEmpty else { return nil }
+        let inputs = inputNames.compactMap(\.nonEmpty).reduce(into: [RigInputConfig]()) { added, label in
+            let ids = added.map(\.id)
+            added.append(.added(label, id: uniqueSlug(label, fallback: "input") { ids.contains($0) }))
+        }
+        guard !inputs.isEmpty else { return nil }
+        let name = "\(maker) \(model)"
+        self.init(
+            id: uniqueSlug(name, fallback: "profile") { takenIds.contains($0) },
+            name: name,
+            config: RigAmplifierConfig(maker: maker, model: model, inputMode: inputMode, inputs: inputs),
+            copyCodesFrom: nil
+        )
+    }
 }
 
 struct RigProfileResetRequest: Encodable {

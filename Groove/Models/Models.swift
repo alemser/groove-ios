@@ -877,6 +877,22 @@ extension String {
     }
 }
 
+/// An id made from `text`, `fallback` when nothing is left of it, with a number
+/// appended while `isTaken`. Ids are `^[a-z0-9][a-z0-9_-]*$` on the server.
+func uniqueSlug(_ text: String, fallback: String, isTaken: (String) -> Bool) -> String {
+    let base = text.lowercased()
+        .replacingOccurrences(of: "[^a-z0-9]+", with: "_", options: .regularExpression)
+        .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        .nonEmpty ?? fallback
+    var id = base
+    var suffix = 2
+    while isTaken(id) {
+        id = "\(base)_\(suffix)"
+        suffix += 1
+    }
+    return id
+}
+
 extension Optional where Wrapped == String {
     var nonEmpty: String? { self?.nonEmpty }
 }

@@ -178,7 +178,7 @@ struct AmplifierRemoteTab: View {
     /// showing these (even disabled) would be offering a control that can
     /// never mean anything. Mirrors the same check on groove-catalog's web
     /// Studio Remote page (`catalog-studio-remote.html`).
-    private var cycleMode: Bool { (model.amplifier?.inputMode ?? "cycle") != "direct" }
+    private var cycleMode: Bool { model.amplifier?.inputMode != RigInputMode.direct }
 
     private var inputCard: some View {
         VStack(alignment: .leading, spacing: 12) {

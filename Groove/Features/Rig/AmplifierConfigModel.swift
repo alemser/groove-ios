@@ -96,38 +96,28 @@ final class AmplifierConfigModel {
         await mutate { try await $0.rigRemoveAmplifier() }
     }
 
+    /// Adds an amplifier and makes it the one in use, since inputs and buttons
+    /// are set up on that one; then `onAdded`. Repeating it is safe: the same
+    /// id saves the same profile.
+    func addAmplifier(_ request: RigProfileCreateRequest, onAdded: @escaping @MainActor () async -> Void) async {
+        await mutate {
+            try await $0.rigCreateProfile(request)
+            try await $0.rigActivateProfile(id: request.id)
+            await onAdded()
+        }
+    }
+
     /// Copies `source` under a new name, with its learned IR codes and
     /// equipment wiring. Returns the new profile's id on success.
     func duplicateProfile(_ source: RigStoredAmplifierProfile, name: String) async -> String? {
-        let base = Self.slug(name)
-        var id = base
-        var n = 2
-        while profiles.contains(where: { $0.id == id }) {
-            id = "\(base)_\(n)"
-            n += 1
-        }
-        let request = RigProfileDuplicateRequest(id: id, name: name, config: source.config, copyCodesFrom: source.id)
-        let done = await mutate { _ = try await $0.rigDuplicateProfile(request) }
+        let id = uniqueSlug(name, fallback: "profile") { id in profiles.contains { $0.id == id } }
+        let request = RigProfileCreateRequest(id: id, name: name, config: source.config, copyCodesFrom: source.id)
+        let done = await mutate { _ = try await $0.rigCreateProfile(request) }
         return done ? id : nil
     }
 
     func resetProfile(id: String) async {
         await mutate { try await $0.rigResetProfile(id: id) }
-    }
-
-    /// Profile ids are internal (`^[a-z0-9][a-z0-9_-]*$` on the server).
-    private static func slug(_ text: String) -> String {
-        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789")
-        var out = ""
-        for ch in text.lowercased() {
-            if allowed.contains(ch) {
-                out.append(ch)
-            } else if !out.hasSuffix("_") {
-                out.append("_")
-            }
-        }
-        let trimmed = out.trimmingCharacters(in: CharacterSet(charactersIn: "_"))
-        return trimmed.isEmpty ? "profile" : trimmed
     }
 
     func deleteProfile(id: String) async {
