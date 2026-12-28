@@ -49,7 +49,7 @@ struct AmplifierConfigView: View {
     @State private var showDuplicateSheet = false
     @State private var showNewSheet = false
     /// A copy just made, until its owner says whether to use it.
-    @State private var copyToUse: RigStoredAmplifierProfile?
+    @State private var copyToUse: RigProfileCreateRequest?
     @State private var confirmUseCopy = false
     @State private var confirmReset = false
     @State private var exportDocument: AmplifierProfileDocument?
@@ -73,10 +73,12 @@ struct AmplifierConfigView: View {
         .onChange(of: model.config) { _, new in seed(from: new) }
         .onChange(of: model.useAmplifierInputForFormat) { _, new in useInputForFormat = new }
         .toolbar {
-            // Before an amplifier is set up there is nothing to save or
-            // copy: the only thing to do is pick one and activate it.
-            if model.phase == .loaded, model.hasAmplifier {
+            // With no amplifier in use there is nothing to save, but a
+            // listed one can be copied or deleted.
+            if model.phase == .loaded, model.hasAmplifier || selectedProfile != nil {
                 ToolbarItem(placement: .topBarTrailing) { profileMenu }
+            }
+            if model.phase == .loaded, model.hasAmplifier {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(model.isSaving ? "Saving…" : "Save") { Task { await save() } }
                         .disabled(model.isSaving)
@@ -87,9 +89,11 @@ struct AmplifierConfigView: View {
         .sheet(isPresented: $showDuplicateSheet, onDismiss: { confirmUseCopy = copyToUse != nil }) {
             if let source = selectedProfile {
                 DuplicateProfileView(name: "\(source.name) (copy)") { name in
-                    if let id = await model.duplicateProfile(source, name: name) {
-                        selectedProfileId = id
-                        copyToUse = model.profiles.first { $0.id == id }
+                    await model.duplicateProfile(source, name: name) { copy in
+                        selectedProfileId = copy.id
+                        copyToUse = copy
+                        // Made by Retry, once the sheet has closed.
+                        if !showDuplicateSheet { confirmUseCopy = true }
                     }
                     showDuplicateSheet = false
                 }
@@ -97,8 +101,8 @@ struct AmplifierConfigView: View {
         }
         // Reloads when cancelled too: the amplifier may be saved though switching to it failed.
         .sheet(isPresented: $showNewSheet, onDismiss: { Task { await model.load() } }) {
-            NewAmplifierView(model: model) { id in
-                selectedProfileId = id
+            NewAmplifierView(model: model) { added in
+                selectedProfileId = added.id
                 showNewSheet = false
                 await reloadRig()
             }
@@ -110,7 +114,8 @@ struct AmplifierConfigView: View {
             }
             Button("Cancel", role: .cancel) { copyToUse = nil }
         } message: { _ in
-            Text("Its inputs and buttons can be changed only while it is the amplifier in use. The one you use now keeps its settings.")
+            Text("Its inputs and buttons can be changed only while it is the amplifier in use."
+                + (model.hasAmplifier ? " The one you use now keeps its settings." : ""))
         }
         .confirmationDialog(
             "Reset to factory settings?",
@@ -176,12 +181,8 @@ struct AmplifierConfigView: View {
             profileSection
 
             Section {
-                Group {
-                    TextField("Maker", text: $maker)
-                    TextField("Model", text: $deviceModel)
-                    InputModePicker(selection: $inputMode)
-                }
-                .disabled(activeDeviceLink != nil)
+                AmplifierModelFields(maker: $maker, model: $deviceModel, inputMode: $inputMode)
+                    .disabled(activeDeviceLink != nil)
                 TextField("Warm-up (secs)", text: $warmUpSecs)
                     .keyboardType(.numberPad)
                 TextField("Standby timeout (mins)", text: $standbyTimeoutMins)
@@ -330,8 +331,7 @@ struct AmplifierConfigView: View {
     }
 
     private func activate(_ profileId: String) async {
-        await model.activate(profileId: profileId)
-        await reloadRig()
+        await model.activate(profileId: profileId, onActivated: reloadRig)
     }
 
     /// After the amplifier is set up, switched or removed: the live state
@@ -346,15 +346,18 @@ struct AmplifierConfigView: View {
     /// buttons in the form, the way Files or Notes keep secondary actions.
     private var profileMenu: some View {
         Menu {
-            Button {
-                showDuplicateSheet = true
-            } label: {
-                Label("Duplicate Profile…", systemImage: "plus.square.on.square")
-            }
-            Button {
-                Task { await export() }
-            } label: {
-                Label("Export Profile", systemImage: "square.and.arrow.up")
+            // "No Amplifier" is not a profile.
+            if selectedProfile != nil {
+                Button {
+                    showDuplicateSheet = true
+                } label: {
+                    Label("Duplicate Profile…", systemImage: "plus.square.on.square")
+                }
+                Button {
+                    Task { await export() }
+                } label: {
+                    Label("Export Profile", systemImage: "square.and.arrow.up")
+                }
             }
             Button {
                 showImporter = true
@@ -379,7 +382,9 @@ struct AmplifierConfigView: View {
             } else if let profile = selectedProfile, profile.origin != "builtin", !isSelectedProfileActive {
                 Divider()
                 Button(role: .destructive) {
-                    Task { await model.deleteProfile(id: profile.id) }
+                    Task {
+                        await model.deleteProfile(id: profile.id) { selectedProfileId = model.activeProfileId ?? "" }
+                    }
                 } label: {
                     Label("Delete Profile", systemImage: "trash")
                 }
@@ -453,9 +458,8 @@ struct AmplifierConfigView: View {
     }
 }
 
-/// Names a copy of an amplifier profile. Its name is its own state: held by
-/// the screen underneath, the sheet opened with the name it had before and
-/// Duplicate stayed disabled until the name was edited.
+/// Names a copy of an amplifier profile. The name is this sheet's own state:
+/// the sheet does not follow state its presenter sets while opening it.
 private struct DuplicateProfileView: View {
     @State var name: String
     let onDuplicate: (String) async -> Void

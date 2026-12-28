@@ -31,7 +31,7 @@ struct RigAmplifierStatus: Decodable {
     var profileId: String?
     var maker: String?
     var model: String?
-    var inputMode: String?
+    var inputMode: RigInputMode?
     var activeInputId: String?
     var activeInputLabel: String?
     var inputs: [RigInputStatus]?
@@ -633,12 +633,15 @@ struct RigCycleConfig: Codable, Hashable {
 }
 
 /// How the amplifier's remote chooses an input: `input_mode` on the wire,
-/// cycle when absent.
-enum RigInputMode {
+/// cycle when absent. Not a Swift enum, so a mode added to groove-rig later
+/// still reads.
+struct RigInputMode: RawRepresentable, Codable, Hashable {
+    let rawValue: String
+
     /// It only steps to the next or previous input.
-    static let cycle = "cycle"
+    static let cycle = RigInputMode(rawValue: "cycle")
     /// It has a button for each input.
-    static let direct = "direct"
+    static let direct = RigInputMode(rawValue: "direct")
 }
 
 struct RigInputConfig: Codable, Identifiable, Hashable {
@@ -706,7 +709,7 @@ struct RigAmplifierConfig: Codable, Hashable {
     var profileId: String?
     var maker: String?
     var model: String?
-    var inputMode: String?
+    var inputMode: RigInputMode?
     var warmUpSecs: Int?
     var standbyTimeoutMins: Int?
     var cycle: RigCycleConfig?
@@ -758,10 +761,12 @@ struct RigProfileCreateRequest: Encodable {
 }
 
 extension RigProfileCreateRequest {
-    /// The amplifier its owner typed, under an id not in `takenIds`; nil while
-    /// the maker, the model or every input is missing, which groove-rig
-    /// refuses. Blank input names are left out.
-    init?(maker: String, model: String, inputMode: String, inputNames: [String], takenIds: [String]) {
+    /// The amplifier its owner typed, to be made under an id not among those
+    /// given; nil while the maker, the model or every input is missing, which
+    /// groove-rig refuses. Blank input names are left out.
+    static func newAmplifier(
+        maker: String, model: String, inputMode: RigInputMode, inputNames: [String]
+    ) -> (([String]) -> RigProfileCreateRequest)? {
         guard let maker = maker.nonEmpty, let model = model.nonEmpty else { return nil }
         let inputs = inputNames.compactMap(\.nonEmpty).reduce(into: [RigInputConfig]()) { added, label in
             let ids = added.map(\.id)
@@ -769,12 +774,10 @@ extension RigProfileCreateRequest {
         }
         guard !inputs.isEmpty else { return nil }
         let name = "\(maker) \(model)"
-        self.init(
-            id: uniqueSlug(name, fallback: "profile") { takenIds.contains($0) },
-            name: name,
-            config: RigAmplifierConfig(maker: maker, model: model, inputMode: inputMode, inputs: inputs),
-            copyCodesFrom: nil
-        )
+        let config = RigAmplifierConfig(maker: maker, model: model, inputMode: inputMode, inputs: inputs)
+        return { takenIds in
+            RigProfileCreateRequest(id: uniqueSlug(name, fallback: "profile") { takenIds.contains($0) }, name: name, config: config)
+        }
     }
 }
 

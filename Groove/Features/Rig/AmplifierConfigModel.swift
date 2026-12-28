@@ -32,14 +32,19 @@ final class AmplifierConfigModel {
         }
     }
 
-    /// A change to the amplifier setup, then a reload; true when it went through.
+    /// A change to the amplifier setup, then a reload, then `onDone` with what
+    /// `action` returned; true when it went through. Retry runs all three.
     @discardableResult
-    private func mutate(_ action: @escaping @MainActor (CatalogService) async throws -> Void) async -> Bool {
+    private func mutate<T>(
+        _ action: @escaping @MainActor (CatalogService) async throws -> T,
+        onDone: @escaping @MainActor (T) async -> Void = { _ in }
+    ) async -> Bool {
         guard let settings, let messages else { return false }
         return await messages.attempt {
-            try await action(CatalogService(settings: settings))
+            let done = try await action(CatalogService(settings: settings))
             await self.load()
             UINotificationFeedbackGenerator().notificationOccurred(.success)
+            await onDone(done)
         } != nil
     }
 
@@ -86,8 +91,8 @@ final class AmplifierConfigModel {
     /// Switches amplifier. Never blocked: groove-rig saves edits into the
     /// active profile as they're made (a built-in's override, or the custom
     /// profile), so switching away and back restores them.
-    func activate(profileId: String) async {
-        await mutate { try await $0.rigActivateProfile(id: profileId) }
+    func activate(profileId: String, onActivated: @escaping @MainActor () async -> Void) async {
+        await mutate({ try await $0.rigActivateProfile(id: profileId) }, onDone: { _ in await onActivated() })
     }
 
     /// "No Amplifier": groove-rig keeps the amplifier's settings, wiring and
@@ -96,38 +101,53 @@ final class AmplifierConfigModel {
         await mutate { try await $0.rigRemoveAmplifier() }
     }
 
+    /// The ids on the board now: another client may have added a profile since
+    /// `load`, and saving under its id would replace it. A failed read is
+    /// thrown, so nothing is saved without it.
+    private func takenIds(_ service: CatalogService) async throws -> [String] {
+        try await service.rigAmplifierProfiles().profiles.map(\.id)
+    }
+
     /// Adds the amplifier `build` makes, given the ids taken now, and makes it
     /// the one in use, since inputs and buttons are set up on that one; then
-    /// `onAdded`, with its id.
+    /// `onAdded`.
     func addAmplifier(
-        _ build: @escaping @MainActor ([String]) -> RigProfileCreateRequest?,
-        onAdded: @escaping @MainActor (String) async -> Void
+        _ build: @escaping @MainActor ([String]) -> RigProfileCreateRequest,
+        onAdded: @escaping @MainActor (RigProfileCreateRequest) async -> Void
     ) async {
-        await mutate { service in
-            await self.load()
-            guard let request = build(self.profiles.map(\.id)) else { return }
+        await mutate({ service in
+            let request = build(try await self.takenIds(service))
             try await service.rigCreateProfile(request)
             try await service.rigActivateProfile(id: request.id)
-            await onAdded(request.id)
-        }
+            return request
+        }, onDone: onAdded)
     }
 
     /// Copies `source` under a new name, with its learned IR codes and
-    /// equipment wiring. Returns the new profile's id on success.
-    func duplicateProfile(_ source: RigStoredAmplifierProfile, name: String) async -> String? {
-        await load() // another client may have added a profile since
-        let id = uniqueSlug(name, fallback: "profile") { id in profiles.contains { $0.id == id } }
-        let request = RigProfileCreateRequest(id: id, name: name, config: source.config, copyCodesFrom: source.id)
-        let done = await mutate { _ = try await $0.rigCreateProfile(request) }
-        return done ? id : nil
+    /// equipment wiring; then `onCopied`.
+    func duplicateProfile(
+        _ source: RigStoredAmplifierProfile, name: String,
+        onCopied: @escaping @MainActor (RigProfileCreateRequest) async -> Void
+    ) async {
+        var tried: RigProfileCreateRequest? // Retry saves the same copy, not a second one
+        await mutate({ service in
+            let taken = try await self.takenIds(service)
+            let copy = tried ?? RigProfileCreateRequest(
+                id: uniqueSlug(name, fallback: "profile") { taken.contains($0) },
+                name: name, config: source.config, copyCodesFrom: source.id
+            )
+            tried = copy
+            try await service.rigCreateProfile(copy)
+            return copy
+        }, onDone: onCopied)
     }
 
     func resetProfile(id: String) async {
         await mutate { try await $0.rigResetProfile(id: id) }
     }
 
-    func deleteProfile(id: String) async {
-        await mutate { try await $0.rigDeleteProfile(id: id) }
+    func deleteProfile(id: String, onDeleted: @escaping @MainActor () -> Void) async {
+        await mutate({ try await $0.rigDeleteProfile(id: id) }, onDone: { onDeleted() })
     }
 
     func exportProfile(id: String) async -> RigProfileExportDoc? {

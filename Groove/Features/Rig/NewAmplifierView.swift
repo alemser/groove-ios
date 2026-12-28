@@ -4,8 +4,8 @@ import SwiftUI
 /// one in use.
 struct NewAmplifierView: View {
     let model: AmplifierConfigModel
-    /// Given the new profile's id, once it is in use.
-    let onAdded: @MainActor (String) async -> Void
+    /// Given the new profile, once it is in use.
+    let onAdded: @MainActor (RigProfileCreateRequest) async -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var maker = ""
@@ -13,13 +13,13 @@ struct NewAmplifierView: View {
     @State private var inputMode = RigInputMode.direct
     @State private var inputNames = [""]
     @State private var isSaving = false
-    /// The id this form saved: trying again after a failure saves the same profile.
-    @State private var savedId: String?
+    /// The id this form last sent: trying again saves the same profile, also when the board
+    /// saved it and only its answer was lost.
+    @State private var sentId: String?
 
-    private func request(takenIds: [String]) -> RigProfileCreateRequest? {
-        RigProfileCreateRequest(
-            maker: maker, model: deviceModel, inputMode: inputMode,
-            inputNames: inputNames, takenIds: takenIds.filter { $0 != savedId }
+    private var request: (([String]) -> RigProfileCreateRequest)? {
+        RigProfileCreateRequest.newAmplifier(
+            maker: maker, model: deviceModel, inputMode: inputMode, inputNames: inputNames
         )
     }
 
@@ -27,9 +27,7 @@ struct NewAmplifierView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Maker", text: $maker)
-                    TextField("Model", text: $deviceModel)
-                    InputModePicker(selection: $inputMode)
+                    AmplifierModelFields(maker: $maker, model: $deviceModel, inputMode: $inputMode)
                 } header: {
                     Text("Amplifier")
                 } footer: {
@@ -64,29 +62,35 @@ struct NewAmplifierView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") { Task { await save() } }
-                        .disabled(isSaving || request(takenIds: []) == nil)
+                        .disabled(isSaving || request == nil)
                 }
             }
         }
     }
 
     private func save() async {
+        guard let request else { return }
         isSaving = true
         defer { isSaving = false }
         await model.addAmplifier({ taken in
-            let made = request(takenIds: taken)
-            savedId = made?.id
+            let made = request(taken.filter { $0 != sentId })
+            sentId = made.id
             return made
         }, onAdded: onAdded)
     }
 }
 
-/// How the amplifier's remote chooses an input.
-struct InputModePicker: View {
-    @Binding var selection: String
+/// What an amplifier is and how its remote chooses an input, for the one in
+/// use and a new one.
+struct AmplifierModelFields: View {
+    @Binding var maker: String
+    @Binding var model: String
+    @Binding var inputMode: RigInputMode
 
     var body: some View {
-        Picker("Input Mode", selection: $selection) {
+        TextField("Maker", text: $maker)
+        TextField("Model", text: $model)
+        Picker("Input Mode", selection: $inputMode) {
             Text("Cycle").tag(RigInputMode.cycle)
             Text("Direct").tag(RigInputMode.direct)
         }
