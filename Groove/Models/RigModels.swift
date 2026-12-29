@@ -31,7 +31,7 @@ struct RigAmplifierStatus: Decodable {
     var profileId: String?
     var maker: String?
     var model: String?
-    var inputMode: String?
+    var inputMode: RigInputMode?
     var activeInputId: String?
     var activeInputLabel: String?
     var inputs: [RigInputStatus]?
@@ -632,6 +632,18 @@ struct RigCycleConfig: Codable, Hashable {
     var selectionActiveWindowMs: Int?
 }
 
+/// How the amplifier's remote chooses an input: `input_mode` on the wire,
+/// cycle when absent. Not a Swift enum, so a mode added to groove-rig later
+/// still reads.
+struct RigInputMode: RawRepresentable, Codable, Hashable {
+    let rawValue: String
+
+    /// It only steps to the next or previous input.
+    static let cycle = RigInputMode(rawValue: "cycle")
+    /// It has a button for each input.
+    static let direct = RigInputMode(rawValue: "direct")
+}
+
 struct RigInputConfig: Codable, Identifiable, Hashable {
     var id: String
     var label: String
@@ -648,6 +660,11 @@ struct RigInputConfig: Codable, Identifiable, Hashable {
         var input = self
         input.recognitionPolicy = policy.rawValue
         return input
+    }
+
+    /// An input the owner adds: shown in the remote, what plays on it saved.
+    static func added(_ label: String, id: String = "") -> RigInputConfig {
+        RigInputConfig(id: id, label: label, visible: true, recognitionPolicy: RigRecognitionPolicy.library.rawValue)
     }
 }
 
@@ -692,7 +709,7 @@ struct RigAmplifierConfig: Codable, Hashable {
     var profileId: String?
     var maker: String?
     var model: String?
-    var inputMode: String?
+    var inputMode: RigInputMode?
     var warmUpSecs: Int?
     var standbyTimeoutMins: Int?
     var cycle: RigCycleConfig?
@@ -732,15 +749,36 @@ struct RigStoredAmplifierProfile: Codable, Identifiable, Hashable {
     var devicelink: String?
 }
 
-/// `POST /amplifier/profiles` for a duplicate: the source profile's config
-/// under a new id, plus `copyCodesFrom` so the copy keeps the source's
-/// learned IR codes and equipment wiring (same amplifier, same cabling).
-struct RigProfileDuplicateRequest: Encodable {
+/// `POST /amplifier/profiles`: a new profile. `copyCodesFrom` is a duplicate's
+/// source, whose learned IR codes and equipment wiring it keeps (same
+/// amplifier, same cabling); nil for an amplifier added from scratch.
+struct RigProfileCreateRequest: Encodable {
     var id: String
     var name: String
     var origin: String = "custom"
     var config: RigAmplifierConfig
-    var copyCodesFrom: String
+    var copyCodesFrom: String?
+}
+
+extension RigProfileCreateRequest {
+    /// The amplifier its owner typed, to be made under an id not among those
+    /// given; nil while the maker, the model or every input is missing, which
+    /// groove-rig refuses. Blank input names are left out.
+    static func newAmplifier(
+        maker: String, model: String, inputMode: RigInputMode, inputNames: [String]
+    ) -> (([String]) -> RigProfileCreateRequest)? {
+        guard let maker = maker.nonEmpty, let model = model.nonEmpty else { return nil }
+        let inputs = inputNames.compactMap(\.nonEmpty).reduce(into: [RigInputConfig]()) { added, label in
+            let ids = added.map(\.id)
+            added.append(.added(label, id: uniqueSlug(label, fallback: "input") { ids.contains($0) }))
+        }
+        guard !inputs.isEmpty else { return nil }
+        let name = "\(maker) \(model)"
+        let config = RigAmplifierConfig(maker: maker, model: model, inputMode: inputMode, inputs: inputs)
+        return { takenIds in
+            RigProfileCreateRequest(id: uniqueSlug(name, fallback: "profile") { takenIds.contains($0) }, name: name, config: config)
+        }
+    }
 }
 
 struct RigProfileResetRequest: Encodable {

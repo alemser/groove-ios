@@ -34,7 +34,7 @@ struct AmplifierConfigView: View {
 
     @State private var maker = ""
     @State private var deviceModel = ""
-    @State private var inputMode = "cycle"
+    @State private var inputMode = RigInputMode.cycle
     @State private var warmUpSecs = ""
     @State private var stateProviderUrl = ""
     @State private var controlUrl = ""
@@ -47,7 +47,10 @@ struct AmplifierConfigView: View {
     @State private var selectionSeeded = false
     @State private var confirmRemove = false
     @State private var showDuplicateSheet = false
-    @State private var duplicateName = ""
+    @State private var showNewSheet = false
+    /// A copy just made, until its owner says whether to use it.
+    @State private var copyToUse: RigProfileCreateRequest?
+    @State private var confirmUseCopy = false
     @State private var confirmReset = false
     @State private var exportDocument: AmplifierProfileDocument?
     @State private var showExporter = false
@@ -70,17 +73,50 @@ struct AmplifierConfigView: View {
         .onChange(of: model.config) { _, new in seed(from: new) }
         .onChange(of: model.useAmplifierInputForFormat) { _, new in useInputForFormat = new }
         .toolbar {
-            // Before an amplifier is set up there is nothing to save or
-            // copy: the only thing to do is pick one and activate it.
-            if model.phase == .loaded, model.hasAmplifier {
+            // With no amplifier in use there is nothing to save, but a
+            // listed one can be copied or deleted.
+            if model.phase == .loaded, model.hasAmplifier || selectedProfile != nil {
                 ToolbarItem(placement: .topBarTrailing) { profileMenu }
+            }
+            if model.phase == .loaded, model.hasAmplifier {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(model.isSaving ? "Saving…" : "Save") { Task { await save() } }
                         .disabled(model.isSaving)
                 }
             }
         }
-        .sheet(isPresented: $showDuplicateSheet) { duplicateSheet }
+        // The question waits for the sheet to close: SwiftUI shows one at a time.
+        .sheet(isPresented: $showDuplicateSheet, onDismiss: { confirmUseCopy = copyToUse != nil }) {
+            if let source = selectedProfile {
+                DuplicateProfileView(name: "\(source.name) (copy)") { name in
+                    await model.duplicateProfile(source, name: name) { copy in
+                        selectedProfileId = copy.id
+                        copyToUse = copy
+                        // Made by Retry, once the sheet has closed.
+                        if !showDuplicateSheet { confirmUseCopy = true }
+                    }
+                    showDuplicateSheet = false
+                }
+            }
+        }
+        // Reloads when cancelled too: the amplifier may be saved though switching to it failed.
+        .sheet(isPresented: $showNewSheet, onDismiss: { Task { await model.load() } }) {
+            NewAmplifierView(model: model) { added in
+                selectedProfileId = added.id
+                showNewSheet = false
+                await reloadRig()
+            }
+        }
+        .alert("Use \(copyToUse?.name ?? "the copy") now?", isPresented: $confirmUseCopy, presenting: copyToUse) { copy in
+            Button("Use It") {
+                copyToUse = nil
+                Task { await activate(copy.id) }
+            }
+            Button("Cancel", role: .cancel) { copyToUse = nil }
+        } message: { _ in
+            Text("Its inputs and buttons can be changed only while it is the amplifier in use."
+                + (model.hasAmplifier ? " The one you use now keeps its settings." : ""))
+        }
         .confirmationDialog(
             "Reset to factory settings?",
             isPresented: $confirmReset,
@@ -145,15 +181,8 @@ struct AmplifierConfigView: View {
             profileSection
 
             Section {
-                Group {
-                    TextField("Maker", text: $maker)
-                    TextField("Model", text: $deviceModel)
-                    Picker("Input Mode", selection: $inputMode) {
-                        Text("Cycle").tag("cycle")
-                        Text("Direct").tag("direct")
-                    }
-                }
-                .disabled(activeDeviceLink != nil)
+                AmplifierModelFields(maker: $maker, model: $deviceModel, inputMode: $inputMode)
+                    .disabled(activeDeviceLink != nil)
                 TextField("Warm-up (secs)", text: $warmUpSecs)
                     .keyboardType(.numberPad)
                 TextField("Standby timeout (mins)", text: $standbyTimeoutMins)
@@ -274,18 +303,20 @@ struct AmplifierConfigView: View {
                     Button("Remove Amplifier", role: .destructive) { confirmRemove = true }
                 } else {
                     Button(model.hasAmplifier ? "Activate Profile" : "Use This Amplifier") {
-                        Task {
-                            await model.activate(profileId: selectedProfileId)
-                            await reloadRig()
-                        }
+                        Task { await activate(selectedProfileId) }
                     }
                 }
+            }
+            Button {
+                showNewSheet = true
+            } label: {
+                Label("Add a New Amplifier", systemImage: "plus")
             }
         } footer: {
             Group {
                 if isSelectedProfileActive {
                     if !model.hasAmplifier {
-                        Text("No amplifier set up. Choose yours to tell Oceano its inputs.")
+                        Text("No amplifier set up. Choose yours, or add it if it isn't listed.")
                     }
                 } else if selectedProfileId.isEmpty {
                     Text("Removes the amplifier from the rig. Its settings and learned remote codes are kept, for if you choose it again.")
@@ -297,6 +328,10 @@ struct AmplifierConfigView: View {
             }
             .foregroundStyle(Brand.muted)
         }
+    }
+
+    private func activate(_ profileId: String) async {
+        await model.activate(profileId: profileId, onActivated: reloadRig)
     }
 
     /// After the amplifier is set up, switched or removed: the live state
@@ -311,16 +346,18 @@ struct AmplifierConfigView: View {
     /// buttons in the form, the way Files or Notes keep secondary actions.
     private var profileMenu: some View {
         Menu {
-            Button {
-                duplicateName = "\(selectedProfile?.name ?? "Amplifier") (copy)"
-                showDuplicateSheet = true
-            } label: {
-                Label("Duplicate Profile…", systemImage: "plus.square.on.square")
-            }
-            Button {
-                Task { await export() }
-            } label: {
-                Label("Export Profile", systemImage: "square.and.arrow.up")
+            // "No Amplifier" is not a profile.
+            if selectedProfile != nil {
+                Button {
+                    showDuplicateSheet = true
+                } label: {
+                    Label("Duplicate Profile…", systemImage: "plus.square.on.square")
+                }
+                Button {
+                    Task { await export() }
+                } label: {
+                    Label("Export Profile", systemImage: "square.and.arrow.up")
+                }
             }
             Button {
                 showImporter = true
@@ -345,7 +382,9 @@ struct AmplifierConfigView: View {
             } else if let profile = selectedProfile, profile.origin != "builtin", !isSelectedProfileActive {
                 Divider()
                 Button(role: .destructive) {
-                    Task { await model.deleteProfile(id: profile.id) }
+                    Task {
+                        await model.deleteProfile(id: profile.id) { selectedProfileId = model.activeProfileId ?? "" }
+                    }
                 } label: {
                     Label("Delete Profile", systemImage: "trash")
                 }
@@ -355,44 +394,11 @@ struct AmplifierConfigView: View {
         }
     }
 
-    private var duplicateSheet: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Profile Name", text: $duplicateName)
-                } footer: {
-                    Text("The copy keeps this profile's learned remote codes and equipment wiring.")
-                        .foregroundStyle(Brand.muted)
-                }
-            }
-            .navigationTitle("Duplicate Profile")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { showDuplicateSheet = false }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Duplicate") {
-                        Task {
-                            guard let source = selectedProfile else { return }
-                            let name = duplicateName.trimmingCharacters(in: .whitespaces)
-                            if let id = await model.duplicateProfile(source, name: name) {
-                                selectedProfileId = id
-                            }
-                            showDuplicateSheet = false
-                        }
-                    }
-                    .disabled(duplicateName.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            }
-        }
-    }
-
     private func seed(from config: RigAmplifierConfig?) {
         guard let config else { return }
         maker = config.maker ?? ""
         deviceModel = config.model ?? ""
-        inputMode = config.inputMode ?? "cycle"
+        inputMode = config.inputMode ?? RigInputMode.cycle
         warmUpSecs = config.warmUpSecs.map(String.init) ?? ""
         stateProviderUrl = config.stateProvider?.url ?? ""
         controlUrl = config.stateProvider?.controlUrl ?? ""
@@ -448,6 +454,41 @@ struct AmplifierConfigView: View {
             await model.importProfile(doc)
         } catch {
             messages.error("Couldn't read that profile file.")
+        }
+    }
+}
+
+/// Names a copy of an amplifier profile. The name is this sheet's own state:
+/// the sheet does not follow state its presenter sets while opening it.
+private struct DuplicateProfileView: View {
+    @State var name: String
+    let onDuplicate: (String) async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Profile Name", text: $name)
+                } footer: {
+                    Text("The copy keeps this profile's learned remote codes and equipment wiring.")
+                        .foregroundStyle(Brand.muted)
+                }
+            }
+            .navigationTitle("Duplicate Profile")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Duplicate") {
+                        Task { await onDuplicate(name.nonEmpty ?? "") }
+                    }
+                    .disabled(name.nonEmpty == nil)
+                }
+            }
         }
     }
 }

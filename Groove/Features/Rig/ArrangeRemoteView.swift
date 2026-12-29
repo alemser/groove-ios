@@ -240,18 +240,7 @@ struct ArrangeRemoteView: View {
         let name = panelName.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { return }
         await model.update { l in
-            var base = ""
-            for ch in name.lowercased() {
-                if ch.isLetter || ch.isNumber, ch.isASCII { base.append(ch) } else if !base.hasSuffix("_") { base.append("_") }
-            }
-            base = base.trimmingCharacters(in: CharacterSet(charactersIn: "_"))
-            if base.isEmpty { base = "panel" }
-            var id = base
-            var n = 2
-            while l.panels.contains(where: { $0.id == id }) {
-                id = "\(base)_\(n)"
-                n += 1
-            }
+            let id = uniqueSlug(name, fallback: "panel") { id in l.panels.contains { $0.id == id } }
             l.panels.append(RigLayoutPanel(id: id, title: name, label: name, target: nil, controls: []))
         }
     }

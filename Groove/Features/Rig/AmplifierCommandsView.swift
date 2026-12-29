@@ -20,7 +20,7 @@ struct AmplifierCommandsView: View {
         model.equipment.first { $0.id == item.id } ?? item
     }
 
-    private var directMode: Bool { ampConfig?.inputMode == "direct" }
+    private var directMode: Bool { ampConfig?.inputMode == RigInputMode.direct }
     private var visibleInputs: [RigInputConfig] { (ampConfig?.inputs ?? []).filter(\.visible) }
 
     private var inputSteps: [LearnStep] {

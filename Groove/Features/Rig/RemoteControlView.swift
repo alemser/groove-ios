@@ -104,7 +104,7 @@ final class RemoteControlModel {
     /// Adds an input; groove-rig names its id from the label.
     @discardableResult
     func addInput(label: String) async -> Bool {
-        await saveInputs { $0.append(RigInputConfig(id: "", label: label, visible: true, recognitionPolicy: RigRecognitionPolicy.library.rawValue)) }
+        await saveInputs { $0.append(.added(label)) }
     }
 
     @discardableResult
