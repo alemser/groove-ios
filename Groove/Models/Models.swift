@@ -606,6 +606,14 @@ struct CatalogStatus: Decodable {
     var playingEdition: PlayingEdition?
     /// The record the owner said goes on next, while the board waits for it.
     var nextRecord: NextRecord?
+    /// The equipment was told to go to another track and what plays now has no
+    /// name yet: `playback` still describes the track it left. Absent when
+    /// false, and from a board a release behind.
+    var trackChanging: Bool?
+
+    /// The record playing, under the name it has: nil when none plays, and
+    /// between a skip and the next name.
+    var namedPlayback: Playback? { playback.active && trackChanging != true ? playback : nil }
 
     /// The notice to show: none while a question is open, because the question
     /// says nothing is settled and the notice says something is.

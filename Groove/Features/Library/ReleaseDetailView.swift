@@ -254,8 +254,7 @@ struct ReleaseDetailView: View {
     /// a different provider/edition. Falls back to a title(+artist) compare
     /// against the live playback so the highlight doesn't depend on that link.
     private func isPlaying(_ entry: TracklistEntry, resolvedTrackId: Int64?) -> Bool {
-        guard let status = nowPlaying.status, status.playback.active else { return false }
-        let pb = status.playback
+        guard let status = nowPlaying.status, let pb = status.namedPlayback else { return false }
         // Both pressings of an album hold the same titles, and a track row can
         // be tagged to either — so with two editions in the library the title
         // fallback below lights up the CD's tracklist while the LP is on the
